@@ -131,10 +131,9 @@ def rebuild_caster_from_mjwarp(caster: Any, mjw_model: Any) -> RayCollisionDescr
     mutated MjModel), which this binds through the explicit cold-path
     ``rebuild``. Never invoked by ``update_pose``/``trace``.
     """
-    from ..warp_caster import WarpRayCaster
+    from ._common import require_rebuildable_caster
 
-    if not isinstance(caster, WarpRayCaster):
-        raise TypeError(f"caster must be a WarpRayCaster, got {type(caster).__name__}")
+    require_rebuildable_caster(caster)
     collision = build_collision_description(mjw_model)
     caster.rebuild(collision)
     return collision

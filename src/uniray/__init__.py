@@ -1,13 +1,13 @@
-"""uniray: Warp-accelerated ray caster plugin for the UniSim ray-query contract.
+"""uniray: device-resident batch ray casting for the UniSim contract.
 
-The package is importable without the optional Warp and MuJoCo runtimes; they
-are imported lazily, Warp at caster creation and MuJoCo inside the cold-path
-``uniray.backends.mjbatch`` descriptor builder. A missing runtime fails closed with
-:class:`unisim.errors.OptionalDependencyError`.
+The public factory selects native Metal for ``device='mps'`` / ``backend='metal'``
+and NVIDIA Warp otherwise. Optional runtimes are imported only after selection;
+HIP is a declared, fail-closed extension point.
 """
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING, Any
 
 from unisim.errors import OptionalDependencyError
@@ -15,26 +15,57 @@ from unisim.errors import OptionalDependencyError
 if TYPE_CHECKING:
     from unisim.perception.ray_query import RayCaster
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = ["__version__", "create_ray_caster"]
 
 
-def create_ray_caster(num_envs: int = 1, num_rays: int = 1, **kwargs: Any) -> RayCaster:
-    """Create the uniray Warp ray caster (the UniSim plugin entry point).
+def _resolve_backend(backend: str, device: Any | None) -> str:
+    if not isinstance(backend, str):
+        raise TypeError("backend must be 'auto', 'warp', 'metal', or 'hip'")
+    normalized = backend.lower()
+    if normalized not in ("auto", "warp", "metal", "hip"):
+        raise ValueError(
+            f"unknown uniray backend {backend!r}; expected 'auto', 'warp', 'metal', or 'hip'"
+        )
+    is_mps = device is not None and str(device) in ("mps", "mps:0")
+    if normalized == "auto":
+        return "metal" if is_mps else "warp"
+    if normalized == "metal" and device is not None and not is_mps:
+        raise ValueError(f"backend='metal' requires device='mps', got {device!r}")
+    if normalized == "warp" and is_mps:
+        raise ValueError("backend='warp' does not accept MPS tensors; use backend='metal'")
+    return normalized
 
-    The UniSim factory discovers this callable lazily through
-    ``create_ray_caster("uniray", ...)``; Warp itself is imported here so a
-    missing runtime fails closed at creation with an actionable diagnostic
-    instead of at import time.
+
+def create_ray_caster(num_envs: int = 1, num_rays: int = 1, **kwargs: Any) -> RayCaster:
+    """Create a uniray caster through the UniSim plugin entry point.
+
+    ``backend='auto'`` preserves the existing Warp default and selects Metal
+    when an MPS device is explicitly requested. Pass ``device='mps'`` on Apple
+    silicon, or ``backend='metal'`` with no device argument. HIP is reserved
+    and currently raises :class:`UnsupportedCapabilityError` on selection.
     """
+    backend = _resolve_backend(kwargs.pop("backend", "auto"), kwargs.get("device"))
+    if backend == "metal":
+        if sys.platform != "darwin":
+            raise OptionalDependencyError("uniray backend 'metal' requires macOS")
+        from .backends.metal import MetalRayCaster
+
+        return MetalRayCaster(num_envs=num_envs, num_rays=num_rays, **kwargs)
+    if backend == "hip":
+        from .backends.hip import HipRayCaster
+
+        return HipRayCaster(num_envs=num_envs, num_rays=num_rays, **kwargs)
+
     try:
         import warp  # noqa: F401
     except ImportError as error:
         raise OptionalDependencyError(
-            "ray caster 'uniray' requires the optional dependency 'warp-lang>=1.11.0', "
-            "which is not installed; install the 'uni-ray[warp]' extra to use this caster"
+            "ray caster backend 'warp' requires the optional dependency 'warp-lang>=1.15', "
+            "which is not installed; install the 'uniray[warp]' extra or use "
+            "device='mps' on Apple silicon"
         ) from error
-    from .warp_caster import WarpRayCaster
+    from .backends.warp import WarpRayCaster
 
     return WarpRayCaster(num_envs=num_envs, num_rays=num_rays, **kwargs)

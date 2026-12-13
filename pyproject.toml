@@ -7,8 +7,8 @@ module-name = "uniray"
 
 [project]
 name = "uniray"
-version = "0.2.0"
-description = "Warp-accelerated ray caster plugin for the UniSim ray-query contract"
+version = "0.3.0"
+description = "Metal and Warp accelerated ray caster plugin for the UniSim ray-query contract"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "UniSim Authors" }]
@@ -28,6 +28,8 @@ classifiers = [
 [project.optional-dependencies]
 # GPU/CPU ray tracing runtime (Warp kernels, BVH, mesh acceleration).
 warp = ["warp-lang>=1.15"]
+# Native Apple-silicon runtime. The Objective-C++ bridge is built on first use.
+metal = ["torch", "ninja"]
 # Cold-path MuJoCo MjModel parsing for the mjbatch descriptor builder.
 mujoco = ["mujoco>=4.1.0"]
 # Cold-path MotrixSim scene parsing for the motrix descriptor builder.
@@ -86,5 +88,5 @@ no_site_packages = true
 # which are kernel DSL metadata, not Python type annotations; mypy cannot
 # parse them, so valid-type is disabled for the kernels module only.
 [[tool.mypy.overrides]]
-module = "uniray.kernels"
+module = "uniray.backends.warp.kernels"
 disable_error_code = ["valid-type"]

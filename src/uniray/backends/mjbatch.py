@@ -373,10 +373,9 @@ def rebuild_caster_from_model(caster: Any, mj_model: Any) -> RayCollisionDescrip
     mj_model))``; returns the rebuilt descriptor. Never invoked by
     ``update_pose``/``trace`` — the hot path only accepts body poses.
     """
-    from ..warp_caster import WarpRayCaster
+    from ._common import require_rebuildable_caster
 
-    if not isinstance(caster, WarpRayCaster):
-        raise TypeError(f"caster must be a WarpRayCaster, got {type(caster).__name__}")
+    require_rebuildable_caster(caster)
     collision = build_collision_description(mj_model)
     caster.rebuild(collision)
     return collision

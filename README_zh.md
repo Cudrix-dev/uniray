@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-`uniray` 是基于 Warp、GPU 常驻的光线投射插件，实现
+`uniray` 是基于原生 Metal 和 Warp、GPU 常驻的光线投射插件，实现
 [UniSim](https://github.com/unilabsim/unisim) 的 `RayCaster` 契约
 （`unisim.perception.ray_query`）。它通过
 `unisim.factory.create_ray_caster("uniray", ...)` 惰性构造，只提供 Torch 生命周期：
@@ -23,7 +23,19 @@
   调用方的 tensor 保持在当前设备和 stream 上；非法 CUDA 环境 ID 在下一个冷路径边界
   报告。
 
-## 后端
+## 运行时后端
+
+| 运行时 | 选择方式 | 状态 |
+| --- | --- | --- |
+| 原生 Metal | `device="mps"` 或 `backend="metal"` | Apple 芯片；解析图元、两层 mesh BVH、动态 refit、完整输出 |
+| NVIDIA Warp | `backend="warp"` / 默认 | CUDA 和 CPU 参考路径 |
+| HIP | `backend="hip"` | 已预留；实现前明确报不支持 |
+
+Metal 使用原生 compute kernel 和 Torch MPS 零拷贝存储，在调用方当前队列执行。
+支持主机静态建树、设备并行 BVH refit、持久输出、packet stride 位姿、静态过滤和
+冷路径 rebuild。架构与 CUDA 取舍见 [原生后端设计](docs/native-backends.md)。
+
+## 场景适配器
 
 | 后端 | 入口 |
 | --- | --- |
@@ -38,8 +50,12 @@
 要求 Python `>=3.11,<3.14`。
 
 ```bash
-uv pip install uniray
+uv pip install uniray                 # Warp 后端
+uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS 构建工具
 ```
+
+Apple 芯片上沿用同一个生命周期，传入 `device="mps"`（或 `backend="metal"`）即可。
+原生桥接与 shader 在冷路径编译，需要 Xcode 命令行工具。
 
 开发时请连同子模块克隆并安装可选运行时：
 
@@ -105,6 +121,7 @@ rebuild_caster_from_model(caster, model)
 
 ## 文档与示例
 
+- [原生 Metal 架构、HIP 预留与 CUDA 评估](docs/native-backends.md)
 - [后端与能力审计](docs/backends.md)
 - [一致性与已知语义](docs/conformance.md)
 - [与 mujoco-warp 的基准对比](docs/benchmark-mjwarp.md)
@@ -129,5 +146,5 @@ make check
 
 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)。第三方归属见
 [NOTICE](NOTICE)，包括 [MuJoCo-LiDAR](https://github.com/discoverse-dev/MuJoCo-LiDAR)
-（MIT）；`src/uniray/geometry.py` 与 `src/uniray/kernels.py` 中的光线-图元求交与
-BVH/AABB 追踪 kernel 即改编自该项目。
+（MIT）；`src/uniray/backends/warp/geometry.py` 与 `src/uniray/backends/warp/kernels.py`
+中的光线-图元求交与 BVH/AABB 追踪 kernel 即改编自该项目。
