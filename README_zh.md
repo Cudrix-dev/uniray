@@ -57,10 +57,12 @@ uv pip install 'uniray[optix]'        # NVIDIA OptiX + Torch CUDA
 ```
 
 OptiX 通过 `backend="optix"`、`device="cuda:0"` 显式启用，目前支持 Linux。
-首次创建 caster 时使用 `nvcc` 编译随包提供的 OptiX 9.0 头文件和原生源码，
-缓存到 `~/.cache/uniray/optix`，无需单独下载 SDK。需要 CUDA 工具链和兼容
-OptiX 9.0 的驱动；默认后端仍是 Warp。逐环境姿态 refit 的性能取舍见
-[原生后端设计](docs/native-backends.md)。
+`manylinux_2_28_x86_64` wheel 自带 CPython 3.11–3.13 共用的预编译核心和 PTX，
+常规安装不需要 `nvcc`，也无需单独下载 SDK。其他 Linux 环境使用 universal
+源码/JIT wheel，需要 CUDA 工具链，缓存位于 `~/.cache/uniray/optix`。驱动需兼容
+OptiX 9.0。可用 `uniray info`、`uniray compile --backend optix` 和
+`uniray smoke-test --backend optix` 检查安装。默认后端仍是 Warp；逐环境姿态
+refit 的性能取舍见 [原生后端设计](docs/native-backends.md)。
 
 Apple 芯片上沿用同一个生命周期，传入 `device="mps"`（或 `backend="metal"`）即可。
 发布流程为 CPython 3.11–3.13 构建 Apple 芯片原生 wheel。当 Python、PyTorch

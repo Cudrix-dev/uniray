@@ -63,11 +63,14 @@ uv pip install 'uniray[optix]'        # NVIDIA OptiX + Torch CUDA
 ```
 
 OptiX is opt-in (`backend="optix"`, `device="cuda:0"`) and currently supports
-Linux. The first caster creation compiles the packaged OptiX 9.0 headers and
-native sources with `nvcc`, then caches them under `~/.cache/uniray/optix`.
-The CUDA toolkit and a driver compatible with OptiX 9.0 are required; no
-separate SDK download is needed. Warp remains the default. See the pose-refit
-performance trade-off in [native backend architecture](docs/native-backends.md).
+Linux. The `manylinux_2_28_x86_64` wheel includes a prebuilt core and PTX shared
+by CPython 3.11–3.13, so normal installs need neither `nvcc` nor a separate SDK
+download. Other Linux environments use the universal source/JIT wheel and need
+the CUDA toolkit; its cache is `~/.cache/uniray/optix`. A driver compatible with
+OptiX 9.0 is required. Use `uniray info`, `uniray compile --backend optix`, and
+`uniray smoke-test --backend optix` for installation diagnostics. Warp remains
+the default. See the pose-refit performance trade-off in
+[native backend architecture](docs/native-backends.md).
 
 On Apple silicon, pass `device="mps"` (or `backend="metal"`) to the same
 quickstart lifecycle. Release builds include native Apple-silicon wheels for

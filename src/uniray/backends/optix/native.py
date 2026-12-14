@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +19,11 @@ from unisim.errors import BackendError, OptionalDependencyError
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 _NATIVE_ROOT = _PACKAGE_ROOT / "_native" / "optix"
+_PREBUILT_DIR = _PACKAGE_ROOT / "_bin" / "optix"
+_CORE_NAME = "libuniray_optix.so"
+_PTX_NAME = "programs.ptx"
 _CACHE_NAME = "optix"
+_LOAD_INFO: dict[str, Any] = {}
 
 
 class _Bytes(ctypes.Structure):
@@ -104,11 +111,7 @@ def optix_available() -> bool:
     try:
         import torch
 
-        return (
-            sys.platform == "linux"
-            and torch.cuda.is_available()
-            and shutil.which("nvcc") is not None
-        )
+        return sys.platform == "linux" and bool(torch.cuda.is_available())
     except ImportError:
         return False
 
@@ -126,6 +129,74 @@ def native_source_hash() -> str:
     return digest.hexdigest()
 
 
+def _read_prebuilt_manifest() -> tuple[dict[str, Any] | None, str]:
+    path = _PREBUILT_DIR / "manifest.json"
+    if not path.is_file():
+        return None, "no prebuilt manifest is installed"
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return None, f"invalid prebuilt manifest: {error}"
+    if not isinstance(manifest, dict):
+        return None, "invalid prebuilt manifest: expected a JSON object"
+    return manifest, ""
+
+
+def _prebuilt_compatibility(manifest: dict[str, Any] | None) -> str:
+    if manifest is None:
+        return "no prebuilt OptiX core is installed"
+    expected = {
+        "format_version": 1,
+        "platform": "linux",
+        "architecture": platform.machine(),
+        "source_hash": native_source_hash(),
+        "core_library": _CORE_NAME,
+        "ptx": _PTX_NAME,
+    }
+    mismatches = [
+        f"{key}: installed {manifest.get(key)!r}, required {value!r}"
+        for key, value in expected.items()
+        if manifest.get(key) != value
+    ]
+    if mismatches:
+        return "; ".join(mismatches)
+    missing = [name for name in (_CORE_NAME, _PTX_NAME) if not (_PREBUILT_DIR / name).is_file()]
+    return f"prebuilt files are missing: {missing}" if missing else ""
+
+
+def native_diagnostics() -> dict[str, Any]:
+    """Return install diagnostics without compiling or initializing OptiX."""
+    manifest, manifest_error = _read_prebuilt_manifest()
+    compatibility = _prebuilt_compatibility(manifest)
+    torch_version = None
+    cuda_available = False
+    torch_error = ""
+    try:
+        import torch
+
+        torch_version = str(torch.__version__)
+        cuda_available = bool(torch.cuda.is_available())
+    except (ImportError, AttributeError) as error:
+        torch_error = str(error)
+    return {
+        "platform": sys.platform,
+        "architecture": platform.machine(),
+        "torch_version": torch_version,
+        "torch_error": torch_error,
+        "cuda_available": cuda_available,
+        "source_hash": native_source_hash(),
+        "prebuilt_directory": str(_PREBUILT_DIR),
+        "prebuilt_manifest": manifest,
+        "prebuilt_manifest_error": manifest_error,
+        "prebuilt_compatibility": compatibility,
+        "prebuilt_compatible": not compatibility,
+        "cache_directory": str(_cache_root()),
+        "require_prebuilt": _env_enabled("UNIRAY_REQUIRE_PREBUILT"),
+        "force_jit": _env_enabled("UNIRAY_FORCE_JIT"),
+        "loaded": dict(_LOAD_INFO),
+    }
+
+
 def _cache_root() -> Path:
     override = os.environ.get("UNIRAY_CACHE_DIR")
     if override:
@@ -135,7 +206,11 @@ def _cache_root() -> Path:
 
 
 def ensure_optix_core(
-    build_directory: Path, *, rebuild: bool = False, architecture: str = "sm_75"
+    build_directory: Path,
+    *,
+    rebuild: bool = False,
+    architecture: str = "sm_75",
+    architectures: Sequence[str] | None = None,
 ) -> tuple[Path, Path]:
     """Compile the PTX programs and ABI-independent shared core once."""
     import fcntl
@@ -158,6 +233,17 @@ def ensure_optix_core(
             return library, ptx
         temporary_ptx = build_directory / f".programs.{os.getpid()}.ptx"
         temporary_library = build_directory / f".libuniray_optix.{os.getpid()}.so"
+        if architectures is None:
+            architecture_flags = [f"-arch={architecture}"]
+        else:
+            architecture_flags = []
+            for target in architectures:
+                compute = (
+                    target
+                    if target.startswith("compute_")
+                    else f"compute_{target.removeprefix('sm_')}"
+                )
+                architecture_flags.extend(("-gencode", f"arch={compute},code={target}"))
         commands = [
             [
                 compiler,
@@ -174,7 +260,7 @@ def ensure_optix_core(
                 "-shared",
                 "-std=c++17",
                 "-O3",
-                f"-arch={architecture}",
+                *architecture_flags,
                 "-Xcompiler",
                 "-fPIC",
                 *includes,
@@ -402,7 +488,9 @@ def _bytes(value: np.ndarray) -> _Bytes:
     return _Bytes(value.ctypes.data, value.nbytes)
 
 
-def load_native(device: int = 0) -> OptixLibrary:
+def _load_native(
+    device: int = 0, *, force_jit: bool = False, rebuild: bool = False
+) -> OptixLibrary:
     try:
         import torch
     except ImportError as error:
@@ -411,17 +499,62 @@ def load_native(device: int = 0) -> OptixLibrary:
         ) from error
     if sys.platform != "linux" or not torch.cuda.is_available():
         raise OptionalDependencyError(
-            "ray caster backend 'optix' requires an available CUDA device"
+            "ray caster backend 'optix' requires an available CUDA device on Linux"
         )
+    require_prebuilt = _env_enabled("UNIRAY_REQUIRE_PREBUILT")
+    force_jit = force_jit or _env_enabled("UNIRAY_FORCE_JIT")
+    if require_prebuilt and force_jit:
+        raise BackendError("UNIRAY_REQUIRE_PREBUILT and UNIRAY_FORCE_JIT cannot both be enabled")
     source_hash = native_source_hash()
+    manifest, manifest_error = _read_prebuilt_manifest()
+    incompatibility = _prebuilt_compatibility(manifest)
+    if not force_jit:
+        if not incompatibility:
+            try:
+                library = OptixLibrary(_PREBUILT_DIR / _CORE_NAME, _PREBUILT_DIR / _PTX_NAME)
+            except Exception as error:
+                if require_prebuilt:
+                    raise BackendError(
+                        f"failed to load the prebuilt OptiX core: {error}"
+                    ) from error
+            else:
+                _LOAD_INFO.update(
+                    source="prebuilt",
+                    path=str(library.path),
+                    ptx_path=str(library.ptx_path),
+                    source_hash=source_hash,
+                )
+                return library
+        if require_prebuilt:
+            detail = manifest_error or incompatibility
+            raise BackendError(
+                "UNIRAY_REQUIRE_PREBUILT=1 but no compatible prebuilt OptiX core is "
+                f"available: {detail}"
+            )
+
     compiler = shutil.which("nvcc")
     version = subprocess.check_output([compiler, "--version"], text=True) if compiler else "no nvcc"
     major, minor = torch.cuda.get_device_capability(device)
     architecture = f"sm_{major}{minor}"
     fingerprint = hashlib.sha256(f"{version}\n{architecture}".encode("utf-8")).hexdigest()[:12]
     build_directory = _cache_root() / _CACHE_NAME / f"{source_hash[:16]}-{fingerprint}"
-    library_path, ptx_path = ensure_optix_core(build_directory, architecture=architecture)
-    return OptixLibrary(library_path, ptx_path)
+    library_path, ptx_path = ensure_optix_core(
+        build_directory, rebuild=rebuild, architecture=architecture
+    )
+    library = OptixLibrary(library_path, ptx_path)
+    _LOAD_INFO.update(
+        source="jit",
+        path=str(library.path),
+        ptx_path=str(library.ptx_path),
+        build_directory=str(build_directory),
+        source_hash=source_hash,
+        gpu_architecture=architecture,
+    )
+    return library
+
+
+def load_native(device: int = 0) -> OptixLibrary:
+    return _load_native(device)
 
 
 __all__ = [
@@ -429,6 +562,7 @@ __all__ = [
     "OptixLibrary",
     "ensure_optix_core",
     "load_native",
+    "native_diagnostics",
     "native_source_hash",
     "optix_available",
 ]

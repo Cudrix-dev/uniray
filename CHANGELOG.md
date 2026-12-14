@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Added an opt-in NVIDIA OptiX backend with hardware triangle GAS traversal, analytic intersection programs, per-environment TLAS refit, dynamic geometry, static filters, rich Torch outputs, and caller-stream execution.
+- Added a Python/Torch-ABI-independent prebuilt OptiX manylinux wheel, source/JIT fallback, manifest diagnostics, and `uniray compile` / `smoke-test` backend selection.
 - Added OptiX/Warp parity tests and a reproducible uniray/mujoco-warp OptiX correctness and throughput benchmark.
 
 ## 0.2.1 - 2026-12-14

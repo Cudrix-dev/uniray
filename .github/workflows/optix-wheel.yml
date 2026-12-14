@@ -1,0 +1,60 @@
+name: optix-wheel
+
+on:
+  workflow_call:
+    inputs:
+      artifact-prefix:
+        description: Prefix for the uploaded wheel artifact
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Prebuilt OptiX manylinux wheel
+    runs-on: ubuntu-latest
+    container: nvidia/cuda:12.8.1-devel-ubuntu24.04
+    timeout-minutes: 30
+    env:
+      LIBRARY_PATH: /usr/local/cuda/lib64/stubs
+    defaults:
+      run:
+        working-directory: uniray
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: uniray
+          submodules: recursive
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: false
+      - name: Install the locked native build environment
+        run: uv sync --locked --no-dev
+      - name: Build and inspect the native wheel
+        run: uv run python .github/scripts/build_optix_wheel.py
+      - name: Build the local UniSim contract wheel
+        run: uv build --wheel --out-dir .package-unisim third_party/unisim
+      - name: Install the wheel in a clean environment
+        run: |
+          uv venv .optix-wheel-venv
+          uv pip install --python .optix-wheel-venv/bin/python numpy
+          uv pip install --python .optix-wheel-venv/bin/python --no-deps --no-index \
+            --find-links .package-unisim unisim-core
+          uv pip install --python .optix-wheel-venv/bin/python --no-deps dist-optix/*.whl
+      - name: Verify prebuilt metadata without a JIT fallback
+        env:
+          UNIRAY_REQUIRE_PREBUILT: "1"
+          UNIRAY_CACHE_DIR: ${{ runner.temp }}/uniray-must-stay-empty
+        run: |
+          .optix-wheel-venv/bin/uniray info
+          .optix-wheel-venv/bin/python -c \
+            'from uniray.backends.optix.native import native_diagnostics; d = native_diagnostics(); assert d["prebuilt_compatible"], d'
+          test ! -e "$UNIRAY_CACHE_DIR"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.artifact-prefix }}-optix-wheel
+          path: uniray/dist-optix/*.whl
+          if-no-files-found: error

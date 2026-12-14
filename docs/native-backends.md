@@ -148,8 +148,11 @@ Select the OptiX implementation explicitly with `backend="optix"` and a CUDA
 device. It uses the same public caster validation, result cache, geometry math,
 and caller-stream contract as Warp. The ABI-independent `libuniray_optix.so`
 core accepts raw CUDA pointers through a C ABI, so there is no PyBind/Torch ABI
-component. `nvcc` builds the core and PTX on first use; OptiX 9.0 SDK headers
-are packaged under `_native/optix/include`.
+component. The manylinux wheel packages a prebuilt core and PTX shared by all
+supported Python versions. The universal wheel falls back to an `nvcc` build on
+first use; OptiX 9.0 SDK headers are packaged under `_native/optix/include`.
+`uniray info` reports the selected source and compatibility, and
+`UNIRAY_REQUIRE_PREBUILT=1` disables the JIT fallback for release verification.
 
 Mesh assets have immutable hardware triangle GASes. Each analytic geom has a
 small custom-primitive GAS and an OptiX intersection program; planes are
