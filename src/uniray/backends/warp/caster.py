@@ -46,8 +46,8 @@ from unisim.perception.ray_query import (
 from .kernels import (
     compute_geom_poses_kernel,
     fill_empty_trace_kernel,
-    fill_ray_pattern_kernel,
     trace_rays_batch_bvh_kernel,
+    trace_rays_batch_bvh_normal_kernel,
     update_aabbs_batch_kernel,
     write_body_poses_from_tensors_kernel,
     write_env_map_and_validate_ids_kernel,
@@ -192,9 +192,7 @@ class WarpRayCaster(RayCaster):
         self._tensor_quat_wp: wp.array | None = None
         self._tensor_geometry: dict[str, Any] | None = None
         self._tensor_env_ids_wp: wp.array | None = None
-        self._tensor_static_pattern: tuple[Any, Any] | None = None
-        self._tensor_static_origins: wp.array | None = None
-        self._tensor_static_directions: wp.array | None = None
+        self._tensor_all_env_ids: Any | None = None
         self._tensor_results: dict[_TensorResultKey, RayTraceTensorResult] = {}
         # Minimal outputs always use a caster-owned geom-id scratch tensor; optional
         # profiles own their returned geom_id views.
@@ -351,9 +349,7 @@ class WarpRayCaster(RayCaster):
         self._tensor_quat_wp = None
         self._tensor_geometry = None
         self._tensor_env_ids_wp = None
-        self._tensor_static_pattern = None
-        self._tensor_static_origins = None
-        self._tensor_static_directions = None
+        self._tensor_all_env_ids = None
         self._tensor_results.clear()
         self._tensor_hit_geoms = None
         self._env_id_error.zero_()
@@ -386,6 +382,8 @@ class WarpRayCaster(RayCaster):
                 wp.Mesh(
                     points=wp.array(mesh.points, dtype=wp.vec3, device=device),
                     indices=wp.array(mesh.indices, dtype=wp.int32, device=device),
+                    bvh_constructor="sah",
+                    bvh_leaf_size=2,
                 )
                 for mesh in collision.meshes
             ]
@@ -414,7 +412,6 @@ class WarpRayCaster(RayCaster):
         self._body_xquat_dev = wp.array(identity_quat_xyzw, dtype=wp.quat, device=device)
         self._geom_xpos_dev = wp.zeros((num_envs, num_geoms), dtype=wp.vec3, device=device)
         self._geom_xmat_dev = wp.zeros((num_envs, num_geoms, 9), dtype=wp.float32, device=device)
-
 
         if num_geoms > 0:
             self._aabb_lowers_dev = wp.zeros(num_envs * num_geoms, dtype=wp.vec3, device=device)
@@ -617,8 +614,10 @@ class WarpRayCaster(RayCaster):
         with _torch_caller_stream_scope(torch, device, self._device_obj):
             geom_filter = self._geom_filter_array(ray_filter)
             if rows.shape[0]:
-                origins_wp = wp.from_torch(origins, dtype=wp.vec3)
-                directions_wp = wp.from_torch(directions, dtype=wp.vec3)
+                ray_origins = origins.unsqueeze(0) if shared else origins
+                ray_directions = directions.unsqueeze(0) if shared else directions
+                origins_wp = wp.from_torch(ray_origins, dtype=wp.vec3)
+                directions_wp = wp.from_torch(ray_directions, dtype=wp.vec3)
             else:
                 origins_wp = self._empty3d_float32
                 directions_wp = self._empty3d_float32
@@ -650,7 +649,7 @@ class WarpRayCaster(RayCaster):
                 else self._empty3d_float32
             )
 
-            if rows.shape[0]:
+            if env_ids is not None and rows.shape[0]:
                 wp.launch(
                     zero_int32_kernel,
                     dim=[self._num_envs],
@@ -671,34 +670,6 @@ class WarpRayCaster(RayCaster):
                 )
             self._raise_on_env_id_error()
             self._tensor_env_ids_wp = rows_wp
-            self._tensor_static_pattern = (
-                (origins_wp._tensor, directions_wp._tensor) if shared else None
-            )
-            if shared:
-                ray_origins, ray_directions = self._static_tensor_rays()
-                wp.launch(
-                    fill_ray_pattern_kernel,
-                    dim=(self._num_envs, self._num_rays),
-                    inputs=[ray_origins, ray_directions, origins_wp, directions_wp],
-                    device=self._device,
-                )
-                origins_wp = ray_origins
-                directions_wp = ray_directions
-            elif origins.ndim == 2:
-                ray_origins, ray_directions = self._static_tensor_rays()
-                wp.launch(
-                    fill_ray_pattern_kernel,
-                    dim=(rows.shape[0], self._num_rays),
-                    inputs=[
-                        ray_origins,
-                        ray_directions,
-                        wp.from_torch(origins, dtype=wp.vec3),
-                        wp.from_torch(directions, dtype=wp.vec3),
-                    ],
-                    device=self._device,
-                )
-                origins_wp = ray_origins
-                directions_wp = ray_directions
 
             if rows.shape[0] == 0 or self._num_geoms == 0:
                 wp.launch(
@@ -720,8 +691,13 @@ class WarpRayCaster(RayCaster):
                 )
             else:
                 assert self._bvh is not None
+                trace_kernel = (
+                    trace_rays_batch_bvh_normal_kernel
+                    if request.normal
+                    else trace_rays_batch_bvh_kernel
+                )
                 wp.launch(
-                    trace_rays_batch_bvh_kernel,
+                    trace_kernel,
                     dim=(rows.shape[0], self._num_rays),
                     inputs=[
                         self._bvh.id,
@@ -767,17 +743,6 @@ class WarpRayCaster(RayCaster):
                     )
         return result
 
-    def _static_tensor_rays(self) -> tuple[wp.array, wp.array]:
-        """Return persistent staging for the current shared/per-row ray values."""
-        if self._tensor_static_origins is None:
-            self._tensor_static_origins = wp.zeros(
-                (self._num_envs, self._num_rays), dtype=wp.vec3, device=self._device
-            )
-            self._tensor_static_directions = wp.zeros(
-                (self._num_envs, self._num_rays), dtype=wp.vec3, device=self._device
-            )
-        return self._tensor_static_origins, self._tensor_static_directions
-
     def close(self) -> None:
         if self._closed:
             return
@@ -795,9 +760,7 @@ class WarpRayCaster(RayCaster):
         self._tensor_quat_wp = None
         self._tensor_geometry = None
         self._tensor_env_ids_wp = None
-        self._tensor_static_pattern = None
-        self._tensor_static_origins = None
-        self._tensor_static_directions = None
+        self._tensor_all_env_ids = None
         self._tensor_results.clear()
         self._tensor_hit_geoms = None
 
@@ -947,7 +910,11 @@ class WarpRayCaster(RayCaster):
 
     def _resolve_tensor_rows(self, env_ids: Any, torch: Any, device: str) -> Any:
         if env_ids is None:
-            return torch.arange(self._num_envs, dtype=torch.int64, device=device)
+            if self._tensor_all_env_ids is None:
+                self._tensor_all_env_ids = torch.arange(
+                    self._num_envs, dtype=torch.int64, device=device
+                )
+            return self._tensor_all_env_ids
         if not isinstance(env_ids, torch.Tensor):
             raise TypeError("ray tensor env_ids must be a torch.Tensor or None")
         if env_ids.dtype != torch.int64 or env_ids.ndim != 1 or not bool(env_ids.is_contiguous()):

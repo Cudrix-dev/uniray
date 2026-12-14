@@ -146,6 +146,7 @@ def test_pose_layout_and_packet_strided_views(caster: Any) -> None:
     _synchronize()
     assert isinstance(result, RayTraceTensorResult)
     _expected_close(result.distance[0], torch.tensor([2.0, 2.0, 3.5]))
+    _expected_close(result.hit_point[0], origins + result.distance[0, :, None] * directions)
     assert result.body_id[1].tolist() == [0, 0, 1]
 
 
@@ -340,8 +341,8 @@ def test_cuda_env_id_validation_is_deferred_without_hot_path_readback(
         local.close()
 
 
-def test_shared_ray_pattern_is_reuploaded_each_call(caster: Any) -> None:
-    """Shared staging is persistent, but its values follow the caller's tensors."""
+def test_shared_rays_follow_current_tensor_values(caster: Any) -> None:
+    """Shared rays are read directly from the caller's current tensors."""
     caster.update_pose_tensor(_pose(caster))
     origins, directions = _rays(caster._required_tensor_device())
     first = caster.trace_tensor(origins, directions, 10.0)
