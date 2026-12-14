@@ -236,7 +236,14 @@ def _qpos_from_body_poses(body_pos: np.ndarray, body_quat: np.ndarray, nq: int) 
 class _MjwarpBench:
     """mujoco-warp batch ray harness: qpos upload + FK (+ refit) + rays."""
 
-    def __init__(self, mjm: mujoco.MjModel, num_envs: int, num_rays: int, device: str) -> None:
+    def __init__(
+        self,
+        mjm: mujoco.MjModel,
+        num_envs: int,
+        num_rays: int,
+        device: str,
+        backend: str = "warp",
+    ) -> None:
         mjd = mujoco.MjData(mjm)
         self.m = mjw.put_model(mjm)
         self.d = mjw.put_data(mjm, mjd, nworld=num_envs)
@@ -255,7 +262,7 @@ class _MjwarpBench:
         self.normal = wp.empty((num_envs, num_rays), dtype=wp.vec3, device=device)
         self.dist_host = wp.empty((num_envs, num_rays), dtype=float, device="cpu")
         self.geomid_host = wp.empty((num_envs, num_rays), dtype=int, device="cpu")
-        self.rc = mjw.create_render_context(mjm, nworld=num_envs)
+        self.rc = mjw.create_render_context(mjm, nworld=num_envs, backend=backend)
 
     def set_inputs(self, qpos: np.ndarray, origins: np.ndarray, directions: np.ndarray) -> None:
         self.qpos_host.numpy()[:] = qpos

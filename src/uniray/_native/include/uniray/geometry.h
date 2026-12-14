@@ -6,6 +6,9 @@
 #if defined(__METAL_VERSION__)
 #include <metal_stdlib>
 #define UNIRAY_INLINE inline
+#elif defined(__CUDACC__)
+#include <cmath>
+#define UNIRAY_INLINE __host__ __device__ inline
 #else
 #include <cmath>
 #define UNIRAY_INLINE inline

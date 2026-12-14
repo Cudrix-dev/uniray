@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added an opt-in NVIDIA OptiX backend with hardware triangle GAS traversal, analytic intersection programs, per-environment TLAS refit, dynamic geometry, static filters, rich Torch outputs, and caller-stream execution.
+- Added OptiX/Warp parity tests and a reproducible uniray/mujoco-warp OptiX correctness and throughput benchmark.
+
 ## 0.2.1 - 2026-12-14
 
 - Added a native Apple Metal backend selected by `device="mps"` or `backend="metal"`, with zero-copy Torch MPS tensors, analytic primitives, two-level static mesh BVHs, parallel device refit, dynamic geometry, filters, rich outputs, and cold-path rebuild.

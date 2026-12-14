@@ -142,6 +142,38 @@ A direct rewrite done before this comparison would add maintenance cost and
 could regress mesh performance. The new structure makes the rewrite incremental
 rather than a disruptive second project.
 
+## NVIDIA OptiX backend
+
+Select the OptiX implementation explicitly with `backend="optix"` and a CUDA
+device. It uses the same public caster validation, result cache, geometry math,
+and caller-stream contract as Warp. The ABI-independent `libuniray_optix.so`
+core accepts raw CUDA pointers through a C ABI, so there is no PyBind/Torch ABI
+component. `nvcc` builds the core and PTX on first use; OptiX 9.0 SDK headers
+are packaged under `_native/optix/include`.
+
+Mesh assets have immutable hardware triangle GASes. Each analytic geom has a
+small custom-primitive GAS and an OptiX intersection program; planes are
+intersected directly in ray generation because they are infinite. Every
+environment owns a TLAS over its mesh and analytic instances. Pose updates
+rewrite instance transforms and refit those TLASes without allocation or host
+readback. Geometry updates also refit analytic AABBs and rebuild TLASes to allow
+mesh-asset switches. Any-hit programs apply filters and the contract's
+inclusive minimum, exclusive maximum, and lower-geom-ID equal-distance tie
+rule.
+
+This structure favors static/shared mesh tracing and repeated queries between
+pose changes. A scene with `E` environments currently requires `E` OptiX TLAS
+update calls per pose update, so dynamic pose/refit can be slower than Warp even
+when tracing alone is faster. Keep Warp as the default and choose OptiX per
+workload after measuring `benchmarks/bench_optix.py`; do not assume that using
+RT cores improves every profile.
+
+The benchmark checks hit masks, geom IDs, and distances against
+`mujoco_warp.rays` before timing and asserts that its requested backend did not
+fall back. Its `warp-optix` 0.3/OptiX 9.1 path requires Python 3.12 and an R590
+or newer driver. `--mjwarp-backend warp` provides the equivalent Warp-BVH
+control, while `--skip-mjwarp` measures uniray alone.
+
 ## HIP extension point
 
 `backend="hip"` is recognized but deliberately raises

@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-`uniray` is a Metal- and Warp-accelerated, GPU-resident ray caster plugin for the
+`uniray` is a Metal-, OptiX-, and Warp-accelerated, GPU-resident ray caster plugin for the
 [UniSim](https://github.com/unilabsim/unisim) `RayCaster` contract
 (`unisim.perception.ray_query`). It is constructed lazily through
 `unisim.factory.create_ray_caster("uniray", ...)` and exposes only the Torch
@@ -32,6 +32,7 @@ lifecycle: `materialize` → `bind_pose_layout` / `update_pose_tensor` →
 | Runtime | Selection | Status |
 | --- | --- | --- |
 | Native Metal | `device="mps"` or `backend="metal"` | Apple silicon; analytic geoms, two-level mesh BVH, dynamic refit, rich outputs |
+| NVIDIA OptiX | `backend="optix"` | CUDA; hardware mesh traversal, analytic geoms, per-environment TLAS refit, rich outputs |
 | NVIDIA Warp | `backend="warp"` / default | CUDA and CPU reference path |
 | HIP | `backend="hip"` | Reserved; fails closed until implemented |
 
@@ -58,7 +59,15 @@ Requires Python `>=3.11,<3.14`.
 ```bash
 uv pip install uniray                 # Warp backend
 uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS
+uv pip install 'uniray[optix]'        # NVIDIA OptiX + Torch CUDA
 ```
+
+OptiX is opt-in (`backend="optix"`, `device="cuda:0"`) and currently supports
+Linux. The first caster creation compiles the packaged OptiX 9.0 headers and
+native sources with `nvcc`, then caches them under `~/.cache/uniray/optix`.
+The CUDA toolkit and a driver compatible with OptiX 9.0 are required; no
+separate SDK download is needed. Warp remains the default. See the pose-refit
+performance trade-off in [native backend architecture](docs/native-backends.md).
 
 On Apple silicon, pass `device="mps"` (or `backend="metal"`) to the same
 quickstart lifecycle. Release builds include native Apple-silicon wheels for

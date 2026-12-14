@@ -1235,6 +1235,9 @@ motrix = [
 mujoco = [
     { name = "mujoco" },
 ]
+optix = [
+    { name = "torch" },
+]
 viz = [
     { name = "viser" },
 ]
@@ -1263,11 +1266,12 @@ requires-dist = [
     { name = "ninja", marker = "extra == 'metal'" },
     { name = "numpy" },
     { name = "torch", marker = "extra == 'metal'" },
+    { name = "torch", marker = "extra == 'optix'" },
     { name = "unisim-core", editable = "third_party/unisim" },
     { name = "viser", marker = "extra == 'viz'" },
     { name = "warp-lang", marker = "extra == 'warp'", specifier = ">=1.15" },
 ]
-provides-extras = ["warp", "metal", "mujoco", "motrix", "viz"]
+provides-extras = ["warp", "metal", "optix", "mujoco", "motrix", "viz"]
 
 [package.metadata.requires-dev]
 dev = [
