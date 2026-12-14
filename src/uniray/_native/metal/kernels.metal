@@ -207,6 +207,14 @@ static inline void geom_bounds(uint flat_index, uint geom_id,
   *upper = *upper + vec3(1.0e-4f);
 }
 
+static inline void refit_memory_fence() {
+#if defined(UNIRAY_METAL_FENCE_EXPLICIT_ORDER)
+  atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst);
+#else
+  atomic_thread_fence(mem_flags::mem_device);
+#endif
+}
+
 kernel void refit_bvh(device const int* types [[buffer(0)]],
                       device const Vec3* sizes [[buffer(1)]],
                       device const int* mesh_ids [[buffer(2)]],
@@ -232,11 +240,11 @@ kernel void refit_bvh(device const int* types [[buffer(0)]],
   int parent = links[node].parent;
   while (parent >= 0) {
     uint arrival_index = env_id * num_nodes + uint(parent);
-    atomic_thread_fence(mem_flags::mem_device, metal::memory_order_seq_cst);
+    refit_memory_fence();
     uint previous = atomic_fetch_add_explicit(arrivals + arrival_index, 1u,
                                                memory_order_relaxed);
     if (previous == 0u) return;
-    atomic_thread_fence(mem_flags::mem_device, metal::memory_order_seq_cst);
+    refit_memory_fence();
     uint parent_index = env_id * num_nodes + uint(parent);
     NodeLinks parent_links = links[parent];
     uint left_index = env_id * num_nodes + uint(parent_links.left);
