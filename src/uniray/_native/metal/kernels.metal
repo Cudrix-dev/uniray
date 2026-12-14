@@ -232,11 +232,11 @@ kernel void refit_bvh(device const int* types [[buffer(0)]],
   int parent = links[node].parent;
   while (parent >= 0) {
     uint arrival_index = env_id * num_nodes + uint(parent);
-    atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst);
+    atomic_thread_fence(mem_flags::mem_device, metal::memory_order_seq_cst);
     uint previous = atomic_fetch_add_explicit(arrivals + arrival_index, 1u,
                                                memory_order_relaxed);
     if (previous == 0u) return;
-    atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst);
+    atomic_thread_fence(mem_flags::mem_device, metal::memory_order_seq_cst);
     uint parent_index = env_id * num_nodes + uint(parent);
     NodeLinks parent_links = links[parent];
     uint left_index = env_id * num_nodes + uint(parent_links.left);
