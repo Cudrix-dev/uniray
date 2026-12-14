@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added a native Apple Metal backend selected by `device="mps"` or `backend="metal"`, with zero-copy Torch MPS tensors, analytic primitives, two-level static mesh BVHs, parallel device refit, dynamic geometry, filters, rich outputs, and cold-path rebuild.
+- Split Warp implementation files under `uniray.backends.warp` while preserving the legacy import shims; added shared BVH construction and Torch validation/output policies.
+- Reserved a fail-closed HIP backend and documented the shared native CUDA/HIP architecture and per-profile CUDA migration criteria.
+- Added `uniray[metal]`, Metal/Warp numerical parity tests, backend-neutral BVH tests, and sync-scoped MPS benchmarks.
+
 ## 0.2.0 - 2026-12-12
 
 - **Breaking:** made the ray caster GPU-resident and tensor-only. Removed NumPy `update_pose()`, `update_geometry()`, `trace()`, host result buffers, and the host capability flags; the public runtime is `bind_pose_layout()` / `update_pose_tensor()` / `update_geometry_tensor()` / `trace_tensor()`.
