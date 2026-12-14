@@ -9,7 +9,7 @@ The profile is deliberately explicit so results are comparable across runs:
 - static-filter densities 1.0 and 0.5;
 - nearest-valid-hit semantics only (literal continuation is not implemented).
 
-Each row reports sync-scoped launch time for ``trace_rays_batch_bvh_kernel``
+Each row reports sync-scoped launch time for the selected BVH trace kernel
 only (not a pure CUDA-event kernel measurement) and end-to-end
 ``trace_tensor`` time on the caller's current stream. Pose update, descriptor
 materialization, output allocation, and filter-mask upload are cold/warmup
@@ -37,7 +37,7 @@ from unisim.backend.ray_scene import ray_collision_from_mujoco_model
 from unisim.perception.ray_query import PoseTensorView, RayTraceFilter, RayTraceOutputs
 
 import uniray
-from uniray.kernels import trace_rays_batch_bvh_kernel
+from uniray.kernels import trace_rays_batch_bvh_kernel, trace_rays_batch_bvh_normal_kernel
 
 MAX_DISTANCE = 10.0
 MIN_DISTANCE = 0.1
@@ -114,7 +114,7 @@ def _trace_kernel_ms(call: Callable[[], object], device: str, iterations: int) -
     samples: list[float] = []
 
     def timed_launch(kernel, *args, **kwargs):
-        if kernel is not trace_rays_batch_bvh_kernel:
+        if kernel not in (trace_rays_batch_bvh_kernel, trace_rays_batch_bvh_normal_kernel):
             return original_launch(kernel, *args, **kwargs)
         start = time.perf_counter()
         result = original_launch(kernel, *args, **kwargs)

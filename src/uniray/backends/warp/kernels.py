@@ -346,19 +346,6 @@ def zero_int32_kernel(values: wp.array(dtype=wp.int32)):
 
 
 @wp.kernel
-def fill_ray_pattern_kernel(
-    ray_origins: wp.array2d(dtype=wp.vec3),
-    ray_directions: wp.array2d(dtype=wp.vec3),
-    shared_origins: wp.array(dtype=wp.vec3),
-    shared_directions: wp.array(dtype=wp.vec3),
-):
-    """Fan out the current shared Torch ray values into caster-owned staging."""
-    env_id, ray_id = wp.tid()
-    ray_origins[env_id, ray_id] = shared_origins[ray_id]
-    ray_directions[env_id, ray_id] = shared_directions[ray_id]
-
-
-@wp.kernel
 def fill_empty_trace_kernel(
     distances: wp.array2d(dtype=wp.float32),
     hits: wp.array2d(dtype=wp.bool),
@@ -407,8 +394,9 @@ def write_tensor_trace_outputs_kernel(
     hit = hits[row, ray_id]
     if write_hit_point == 1:
         distance = distances[row, ray_id]
-        origin = ray_origins[row, ray_id]
-        direction = ray_directions[row, ray_id]
+        ray_row = 0 if ray_origins.shape[0] == 1 else row
+        origin = ray_origins[ray_row, ray_id]
+        direction = ray_directions[ray_row, ray_id]
         hit_points[row, ray_id, 0] = origin[0] + distance * direction[0]
         hit_points[row, ray_id, 1] = origin[1] + distance * direction[1]
         hit_points[row, ray_id, 2] = origin[2] + distance * direction[2]
@@ -458,8 +446,8 @@ def compute_geom_poses_kernel(
     geom_xmat[env_id, geom_id, 8] = rot[2, 2]
 
 
-@wp.kernel
-def trace_rays_batch_bvh_kernel(
+@wp.func
+def _trace_rays_batch_bvh(
     bvh_id: wp.uint64,
     geom_types: wp.array(dtype=wp.int32),
     geom_sizes: wp.array2d(dtype=wp.vec3),
@@ -479,11 +467,13 @@ def trace_rays_batch_bvh_kernel(
     hit_geoms: wp.array2d(dtype=wp.int32),
     normals: wp.array3d(dtype=wp.float32),
     write_normal: int,
+    row: int,
+    ray_id: int,
 ):
-    row, ray_id = wp.tid()
     env_id = env_map[row]
-    origin = ray_origins[row, ray_id]
-    ray_dir = ray_directions[row, ray_id]
+    ray_row = 0 if ray_origins.shape[0] == 1 else row
+    origin = ray_origins[ray_row, ray_id]
+    ray_dir = ray_directions[ray_row, ray_id]
     ngeom = geom_types.shape[0]
 
     best = max_distance
@@ -526,22 +516,24 @@ def trace_rays_batch_bvh_kernel(
                         geom_sizes[env_id, geom_id],
                         geom_rot,
                     )
-                    if write_normal == 1 and t >= min_distance:
-                        normal = trace_geom_normal(
-                            geom_type,
-                            origin,
-                            ray_dir,
-                            geom_xpos[env_id, geom_id],
-                            geom_sizes[env_id, geom_id],
-                            geom_rot,
-                            t,
-                        )
+                    if write_normal == 1:
+                        if t >= min_distance:
+                            normal = trace_geom_normal(
+                                geom_type,
+                                origin,
+                                ray_dir,
+                                geom_xpos[env_id, geom_id],
+                                geom_sizes[env_id, geom_id],
+                                geom_rot,
+                                t,
+                            )
                 if (t >= min_distance and t < best) or (
                     t == best and best_geom >= 0 and geom_id < best_geom
                 ):
                     best = t
                     best_geom = geom_id
-                    best_normal = normal
+                    if write_normal == 1:
+                        best_normal = normal
 
     if best_geom >= 0:
         distances[row, ray_id] = best
@@ -555,3 +547,99 @@ def trace_rays_batch_bvh_kernel(
         normals[row, ray_id, 0] = best_normal[0]
         normals[row, ray_id, 1] = best_normal[1]
         normals[row, ray_id, 2] = best_normal[2]
+
+
+@wp.kernel(grid_stride=False)
+def trace_rays_batch_bvh_kernel(
+    bvh_id: wp.uint64,
+    geom_types: wp.array(dtype=wp.int32),
+    geom_sizes: wp.array2d(dtype=wp.vec3),
+    geom_mesh_ids: wp.array2d(dtype=wp.int32),
+    mesh_ids: wp.array(dtype=wp.uint64),
+    geom_enabled: wp.array2d(dtype=wp.bool),
+    geom_xpos: wp.array2d(dtype=wp.vec3),
+    geom_xmat: wp.array3d(dtype=wp.float32),
+    geom_allowed: wp.array(dtype=wp.int32),
+    env_map: wp.array(dtype=wp.int32),
+    ray_origins: wp.array2d(dtype=wp.vec3),
+    ray_directions: wp.array2d(dtype=wp.vec3),
+    max_distance: float,
+    min_distance: float,
+    distances: wp.array2d(dtype=wp.float32),
+    hits: wp.array2d(dtype=wp.bool),
+    hit_geoms: wp.array2d(dtype=wp.int32),
+    normals: wp.array3d(dtype=wp.float32),
+    write_normal: int,
+):
+    row, ray_id = wp.tid()
+    _trace_rays_batch_bvh(
+        bvh_id,
+        geom_types,
+        geom_sizes,
+        geom_mesh_ids,
+        mesh_ids,
+        geom_enabled,
+        geom_xpos,
+        geom_xmat,
+        geom_allowed,
+        env_map,
+        ray_origins,
+        ray_directions,
+        max_distance,
+        min_distance,
+        distances,
+        hits,
+        hit_geoms,
+        normals,
+        0,
+        row,
+        ray_id,
+    )
+
+
+@wp.kernel(grid_stride=False)
+def trace_rays_batch_bvh_normal_kernel(
+    bvh_id: wp.uint64,
+    geom_types: wp.array(dtype=wp.int32),
+    geom_sizes: wp.array2d(dtype=wp.vec3),
+    geom_mesh_ids: wp.array2d(dtype=wp.int32),
+    mesh_ids: wp.array(dtype=wp.uint64),
+    geom_enabled: wp.array2d(dtype=wp.bool),
+    geom_xpos: wp.array2d(dtype=wp.vec3),
+    geom_xmat: wp.array3d(dtype=wp.float32),
+    geom_allowed: wp.array(dtype=wp.int32),
+    env_map: wp.array(dtype=wp.int32),
+    ray_origins: wp.array2d(dtype=wp.vec3),
+    ray_directions: wp.array2d(dtype=wp.vec3),
+    max_distance: float,
+    min_distance: float,
+    distances: wp.array2d(dtype=wp.float32),
+    hits: wp.array2d(dtype=wp.bool),
+    hit_geoms: wp.array2d(dtype=wp.int32),
+    normals: wp.array3d(dtype=wp.float32),
+    write_normal: int,
+):
+    row, ray_id = wp.tid()
+    _trace_rays_batch_bvh(
+        bvh_id,
+        geom_types,
+        geom_sizes,
+        geom_mesh_ids,
+        mesh_ids,
+        geom_enabled,
+        geom_xpos,
+        geom_xmat,
+        geom_allowed,
+        env_map,
+        ray_origins,
+        ray_directions,
+        max_distance,
+        min_distance,
+        distances,
+        hits,
+        hit_geoms,
+        normals,
+        1,
+        row,
+        ray_id,
+    )
