@@ -7,7 +7,7 @@ module-name = "uniray"
 
 [project]
 name = "uniray"
-version = "0.3.0"
+version = "0.2.1"
 description = "Metal and Warp accelerated ray caster plugin for the UniSim ray-query contract"
 readme = "README.md"
 license = "Apache-2.0"

@@ -2,10 +2,15 @@
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-14
+
 - Added a native Apple Metal backend selected by `device="mps"` or `backend="metal"`, with zero-copy Torch MPS tensors, analytic primitives, two-level static mesh BVHs, parallel device refit, dynamic geometry, filters, rich outputs, and cold-path rebuild.
+- Added prebuilt Apple-silicon Metal wheels for CPython 3.11–3.13, exact Python/Torch/platform manifest validation, a user-level JIT cache, and the `uniray info`, `uniray compile`, and `uniray smoke-test` installation tools. Other environments retain the source/JIT path.
+- Split the ABI-independent Metal core into a versioned C ABI dynamic library, keeping a thin CPython/PyTorch bridge and validating the core ABI during prebuilt loading.
 - Split Warp implementation files under `uniray.backends.warp` while preserving the legacy import shims; added shared BVH construction and Torch validation/output policies.
+- Optimized Warp batch ray tracing with specialized normal-free and normal kernels, direct shared-ray indexing, cached full-batch environment IDs, isolated selected-environment mappings, SAH mesh BVHs, and lean grid launches.
 - Reserved a fail-closed HIP backend and documented the shared native CUDA/HIP architecture and per-profile CUDA migration criteria.
-- Added `uniray[metal]`, Metal/Warp numerical parity tests, backend-neutral BVH tests, and sync-scoped MPS benchmarks.
+- Added `uniray[metal]`, Metal/Warp numerical parity tests, backend-neutral BVH tests, and sync-scoped MPS and CUDA/mjwarp benchmarks.
 
 ## 0.2.0 - 2026-12-12
 
