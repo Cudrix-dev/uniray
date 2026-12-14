@@ -21,7 +21,7 @@ def test_user_cache_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
 def test_default_cache_does_not_depend_on_cwd(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.delenv("UNIRAY_CACHE_DIR", raising=False)
     monkeypatch.delenv("UNIRAY_BUILD_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
