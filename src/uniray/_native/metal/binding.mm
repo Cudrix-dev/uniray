@@ -54,6 +54,9 @@ class MetalContext {
     NSError* error = nil;
     MTLCompileOptions* options = [[MTLCompileOptions alloc] init];
     options.fastMathEnabled = YES;
+    // MSL 4.0 provides the ordered device-scope atomics used by BVH refit.
+    // Pin it instead of inheriting the host's deployment-target default.
+    options.languageVersion = MTLLanguageVersion4_0;
     NSString* source = [NSString stringWithUTF8String:shader_source.c_str()];
     library_ = [device_ newLibraryWithSource:source options:options error:&error];
     if (library_ == nil) {
