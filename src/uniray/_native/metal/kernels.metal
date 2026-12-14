@@ -208,9 +208,12 @@ static inline void geom_bounds(uint flat_index, uint geom_id,
 }
 
 static inline void refit_memory_fence() {
-#if defined(UNIRAY_METAL_FENCE_EXPLICIT_ORDER)
+#if defined(__HAVE_PARTIAL_ORDER_ATOMIC__)
+  atomic_thread_fence(mem_flags::mem_device, memory_order_acq_rel);
+#elif defined(__HAVE_ATOMIC_FENCE__)
   atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst);
 #else
+  // Legacy ordered fences are implicitly sequentially consistent.
   atomic_thread_fence(mem_flags::mem_device);
 #endif
 }

@@ -54,11 +54,6 @@ class MetalContext {
     NSError* error = nil;
     MTLCompileOptions* options = [[MTLCompileOptions alloc] init];
     options.fastMathEnabled = YES;
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
-    // The macOS 27 SDK requires an explicit memory order for ordered fences,
-    // including when compiling older Metal language versions.
-    options.preprocessorMacros = @{@"UNIRAY_METAL_FENCE_EXPLICIT_ORDER" : @1};
-#endif
     NSString* source = [NSString stringWithUTF8String:shader_source.c_str()];
     library_ = [device_ newLibraryWithSource:source options:options error:&error];
     if (library_ == nil) {
