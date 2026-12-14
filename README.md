@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-`uniray` is a Metal- and Warp-accelerated, GPU-resident ray caster plugin for the
+`uniray` is a Warp-accelerated, GPU-resident ray caster plugin for the
 [UniSim](https://github.com/unilabsim/unisim) `RayCaster` contract
 (`unisim.perception.ray_query`). It is constructed lazily through
 `unisim.factory.create_ray_caster("uniray", ...)` and exposes only the Torch
@@ -27,21 +27,7 @@ lifecycle: `materialize` → `bind_pose_layout` / `update_pose_tensor` →
   and stream; invalid CUDA environment IDs are reported at the next cold
   boundary.
 
-## Runtime backends
-
-| Runtime | Selection | Status |
-| --- | --- | --- |
-| Native Metal | `device="mps"` or `backend="metal"` | Apple silicon; analytic geoms, two-level mesh BVH, dynamic refit, rich outputs |
-| NVIDIA Warp | `backend="warp"` / default | CUDA and CPU reference path |
-| HIP | `backend="hip"` | Reserved; fails closed until implemented |
-
-Metal uses native compute kernels and zero-copy Torch MPS storage on the
-caller's current stream. Host-built static topology, device-side parallel BVH
-refit, persistent outputs, packet-strided poses, static filters, and cold-path
-rebuild are supported. See [native backend architecture and the CUDA
-trade-off](docs/native-backends.md).
-
-## Scene adapters
+## Backends
 
 | Profile | Entry points |
 | --- | --- |
@@ -56,13 +42,8 @@ See [docs/backends.md](docs/backends.md) for capability details.
 Requires Python `>=3.11,<3.14`.
 
 ```bash
-uv pip install uniray                 # Warp backend
-uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS build tools
+uv pip install uniray
 ```
-
-On Apple silicon, pass `device="mps"` (or `backend="metal"`) to the same
-quickstart lifecycle. The native bridge and shaders compile on the cold path;
-Xcode command-line tools are required.
 
 For development, clone with submodules and install the optional runtimes:
 
@@ -131,7 +112,6 @@ rebuild_caster_from_model(caster, model)
 
 ## Documentation and example
 
-- [Native Metal architecture, HIP reservation, and CUDA evaluation](docs/native-backends.md)
 - [Backends and capability audit](docs/backends.md)
 - [Conformance and known semantics](docs/conformance.md)
 - [Benchmark vs mujoco-warp](docs/benchmark-mjwarp.md)
@@ -157,5 +137,4 @@ make check
 [NOTICE](NOTICE) for third-party attributions, including
 [MuJoCo-LiDAR](https://github.com/discoverse-dev/MuJoCo-LiDAR) (MIT), from
 which the ray-primitive intersections and BVH/AABB trace kernels in
-`src/uniray/backends/warp/geometry.py` and `src/uniray/backends/warp/kernels.py`
-are adapted.
+`src/uniray/geometry.py` and `src/uniray/kernels.py` are adapted.
