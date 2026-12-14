@@ -8,9 +8,9 @@ checks. The reusable `metal-wheel.yml` workflow also builds every native wheel,
 installs it into a clean environment, and runs the real Metal test suite with
 `UNIRAY_REQUIRE_PREBUILT=1`; a silent JIT fallback therefore fails the release.
 
-A native wheel contains a CPython/PyTorch-specific bridge and a manifest with
-the Python tag, exact Torch version, architecture, deployment target, and native
-source hash. The loader accepts only an exact match. Its platform tag is
+A native wheel contains an ABI-independent Metal core dylib, a
+CPython/PyTorch-specific bridge, and a manifest with the Python tag, exact Torch
+version, architecture, deployment target, and native source hash. The loader accepts only an exact match. Its platform tag is
 `macosx_26_0_arm64` by default because the current shaders require Metal Shading
 Language 4.0. Other systems and Torch versions use the source/JIT wheel and need
 Xcode command-line tools.

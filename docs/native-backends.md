@@ -20,9 +20,26 @@ caster = uniray.create_ray_caster(
 )
 ```
 
-The Objective-C++ bridge is compiled lazily on caster creation. Xcode
-command-line tools, PyTorch with MPS, and Ninja are required; install the
-`uniray[metal]` extra. Metal shader compilation also happens on this cold path.
+Matching native wheels load both libraries directly. Other environments compile
+them lazily on caster creation and require Xcode command-line tools, PyTorch
+with MPS, and Ninja; install the `uniray[metal]` extra. Metal shader compilation
+also happens on this cold path through `Metal.framework`.
+
+### ABI boundary
+
+`libuniray_metal.dylib` owns devices, pipelines, persistent scene/BVH buffers,
+and kernel dispatch. Its public entry points in `_native/metal/core.h` are a
+versioned C ABI built only from scalar values, byte views, and opaque Metal
+buffer/encoder pointers. `_native/metal/core.mm` includes neither Torch nor
+pybind11 and can be compiled, loaded, and initialized independently.
+
+The much smaller `binding.mm` is the only PyTorch ABI-specific component. It
+validates MPS tensors, extracts their `MTLBuffer` and byte offset, obtains the
+current MPS command encoder, and synchronizes at existing cold-path boundaries.
+This keeps zero-copy tensor and caller-stream semantics while isolating the
+Python/Torch compatibility matrix from the ray-casting core. CUDA and HIP can
+use the same separation: an ABI-independent native core plus a thin Torch stream
+adapter.
 
 ## Shared semantic and data contracts
 

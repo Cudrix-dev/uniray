@@ -39,14 +39,16 @@ def test_prebuilt_manifest_checks_python_torch_and_source(
     monkeypatch.setattr(native, "_PREBUILT_DIR", tmp_path)
     extension = tmp_path / "uniray_metal_native.so"
     extension.write_bytes(b"test")
+    (tmp_path / native._CORE_NAME).write_bytes(b"core")
     manifest = {
-        "format_version": 1,
+        "format_version": 2,
         "python_tag": native._python_tag(),
         "torch_version": "2.14.1",
         "platform": "darwin",
         "architecture": platform.machine(),
         "source_hash": native.native_source_hash(),
         "extension": extension.name,
+        "core_library": native._CORE_NAME,
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     loaded, error = native._read_prebuilt_manifest()

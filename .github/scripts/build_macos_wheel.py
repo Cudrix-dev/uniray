@@ -15,7 +15,7 @@ from pathlib import Path
 import torch
 from torch.utils.cpp_extension import load
 
-from uniray.backends.metal.native import native_source_hash
+from uniray.backends.metal.native import ensure_metal_core, native_source_hash
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE_OUTPUT = ROOT / "src" / "uniray" / "_bin" / "metal"
@@ -33,13 +33,16 @@ def build(output_dir: Path, deployment_target: str) -> Path:
     if build_dir.exists():
         shutil.rmtree(build_dir)
     build_dir.mkdir(parents=True)
+    core_library = ensure_metal_core(build_dir)
+    binding = ROOT / "src" / "uniray" / "_native" / "metal" / "binding.mm"
     module = load(
         name="uniray_metal_native",
-        sources=[str(ROOT / "src" / "uniray" / "_native" / "metal" / "binding.mm")],
+        sources=[str(binding)],
         extra_cflags=[
             "-ObjC++",
             "-std=c++20",
             "-fobjc-arc",
+            f"-I{binding.parent}",
             f"-mmacosx-version-min={deployment_target}",
         ],
         extra_ldflags=[
@@ -47,6 +50,9 @@ def build(output_dir: Path, deployment_target: str) -> Path:
             "Foundation",
             "-framework",
             "Metal",
+            f"-L{build_dir}",
+            "-luniray_metal",
+            "-Wl,-rpath,@loader_path",
             f"-mmacosx-version-min={deployment_target}",
         ],
         build_directory=str(build_dir),
@@ -61,22 +67,27 @@ def build(output_dir: Path, deployment_target: str) -> Path:
     NATIVE_OUTPUT.mkdir(parents=True)
     packaged_extension = NATIVE_OUTPUT / extension.name
     shutil.copy2(extension, packaged_extension)
+    packaged_core = NATIVE_OUTPUT / core_library.name
+    shutil.copy2(core_library, packaged_core)
     python_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
     manifest = {
-        "format_version": 1,
+        "format_version": 2,
         "python_tag": python_tag,
         "torch_version": str(torch.__version__),
         "platform": "darwin",
         "architecture": platform.machine(),
         "source_hash": native_source_hash(),
         "extension": packaged_extension.name,
+        "core_library": packaged_core.name,
         "deployment_target": deployment_target,
     }
     (NATIVE_OUTPUT / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     _run("lipo", "-info", str(packaged_extension))
+    _run("lipo", "-info", str(packaged_core))
     _run("otool", "-L", str(packaged_extension))
+    _run("otool", "-L", str(packaged_core))
 
     raw_dir = ROOT / "dist_raw"
     if raw_dir.exists():
@@ -112,8 +123,11 @@ def build(output_dir: Path, deployment_target: str) -> Path:
         names = wheel.namelist()
         expected = {
             f"uniray/_bin/metal/{packaged_extension.name}",
+            f"uniray/_bin/metal/{packaged_core.name}",
             "uniray/_bin/metal/manifest.json",
             "uniray/_native/metal/binding.mm",
+            "uniray/_native/metal/core.h",
+            "uniray/_native/metal/core.mm",
             "uniray/_native/metal/kernels.metal",
         }
         missing = expected.difference(names)

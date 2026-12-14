@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -22,6 +23,7 @@ _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 _NATIVE_ROOT = _PACKAGE_ROOT / "_native"
 _PREBUILT_DIR = _PACKAGE_ROOT / "_bin" / "metal"
 _MODULE_NAME = "uniray_metal_native"
+_CORE_NAME = "libuniray_metal.dylib"
 _LOAD_INFO: dict[str, Any] = {}
 
 
@@ -93,7 +95,7 @@ def _toolchain_fingerprint() -> str:
             version,
             platform.platform(),
             os.environ.get("MACOSX_DEPLOYMENT_TARGET", "SDK default"),
-            "-ObjC++ -std=c++20 -fobjc-arc",
+            "-ObjC++ -std=c++20 -fobjc-arc -O3 -dynamiclib -fPIC -fvisibility=hidden",
         )
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
@@ -134,7 +136,7 @@ def _prebuilt_compatibility(manifest: dict[str, Any] | None, torch_version: str)
     if manifest is None:
         return "no prebuilt extension is installed"
     expected = {
-        "format_version": 1,
+        "format_version": 2,
         "python_tag": _python_tag(),
         "torch_version": torch_version,
         "platform": "darwin",
@@ -153,6 +155,11 @@ def _prebuilt_compatibility(manifest: dict[str, Any] | None, torch_version: str)
         return "invalid prebuilt extension filename"
     if not (_PREBUILT_DIR / extension).is_file():
         return f"prebuilt extension is missing: {extension}"
+    core_library = manifest.get("core_library")
+    if core_library != _CORE_NAME:
+        return f"invalid prebuilt core library filename: {core_library!r}"
+    if not (_PREBUILT_DIR / _CORE_NAME).is_file():
+        return f"prebuilt core library is missing: {_CORE_NAME}"
     return ""
 
 
@@ -201,10 +208,62 @@ def _attach_shader(module: Any) -> Any:
     return module
 
 
-def _load_prebuilt(extension: Path) -> Any:
+def ensure_metal_core(build_directory: Path, *, rebuild: bool = False) -> Path:
+    """Build the ABI-independent core atomically with a cross-process lock."""
+    import fcntl
+
+    build_directory.mkdir(parents=True, exist_ok=True)
+    output = build_directory / _CORE_NAME
+    lock_path = build_directory / ".metal-core.lock"
+    compiler = shutil.which("clang++")
+    if compiler is None:
+        raise BackendError("clang++ is required to build the uniray Metal core library")
+    source = _NATIVE_ROOT / "metal" / "core.mm"
+    with lock_path.open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if output.is_file() and not rebuild:
+            return output
+        temporary = build_directory / f".{_CORE_NAME}.{os.getpid()}.tmp"
+        command = [
+            compiler,
+            "-ObjC++",
+            "-std=c++20",
+            "-O3",
+            "-fobjc-arc",
+            "-fPIC",
+            "-fvisibility=hidden",
+            "-dynamiclib",
+            str(source),
+            "-framework",
+            "Foundation",
+            "-framework",
+            "Metal",
+            "-install_name",
+            f"@rpath/{_CORE_NAME}",
+            "-o",
+            str(temporary),
+        ]
+        deployment_target = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
+        if deployment_target:
+            command[1:1] = [f"-mmacosx-version-min={deployment_target}"]
+        try:
+            subprocess.run(command, check=True)
+            temporary.replace(output)
+        except subprocess.CalledProcessError as error:
+            raise BackendError(f"failed to compile the uniray Metal core: {error}") from error
+        finally:
+            temporary.unlink(missing_ok=True)
+    return output
+
+
+def _load_prebuilt(extension: Path, core_library: Path) -> Any:
     # Importing torch first loads libtorch and its dependent dynamic libraries.
     import torch  # noqa: F401
 
+    core_handle = ctypes.CDLL(str(core_library), mode=ctypes.RTLD_GLOBAL)
+    core_handle.uniray_metal_abi_version.restype = ctypes.c_uint32
+    if core_handle.uniray_metal_abi_version() != 0x000100:
+        raise ImportError(f"unsupported Metal core ABI in {core_library}")
     loader = importlib.machinery.ExtensionFileLoader(_MODULE_NAME, str(extension))
     spec = importlib.util.spec_from_file_location(_MODULE_NAME, extension, loader=loader)
     if spec is None:
@@ -216,6 +275,8 @@ def _load_prebuilt(extension: Path) -> Any:
     except Exception:
         sys.modules.pop(_MODULE_NAME, None)
         raise
+    # Keep the explicit dlopen reference alive for the lifetime of the adapter.
+    setattr(module, "__uniray_metal_core_handle__", core_handle)
     return module
 
 
@@ -248,8 +309,9 @@ def _load_native(*, force_jit: bool = False, rebuild: bool = False) -> Any:
         if not incompatibility:
             assert manifest is not None
             extension = _PREBUILT_DIR / str(manifest["extension"])
+            core_library = _PREBUILT_DIR / _CORE_NAME
             try:
-                module = _attach_shader(_load_prebuilt(extension))
+                module = _attach_shader(_load_prebuilt(extension, core_library))
             except Exception as error:
                 if require_prebuilt:
                     raise BackendError(
@@ -259,6 +321,7 @@ def _load_native(*, force_jit: bool = False, rebuild: bool = False) -> Any:
                 _LOAD_INFO.update(
                     source="prebuilt",
                     path=str(extension),
+                    core_path=str(core_library),
                     torch_version=torch_version,
                     source_hash=source_hash,
                 )
@@ -281,11 +344,25 @@ def _load_native(*, force_jit: bool = False, rebuild: bool = False) -> Any:
     os.environ["PATH"] = executable_bin + os.pathsep + os.environ.get("PATH", "")
     binding = _NATIVE_ROOT / "metal" / "binding.mm"
     try:
+        core_library = ensure_metal_core(build_directory)
         module = load(
             name=_MODULE_NAME,
             sources=[str(binding)],
-            extra_cflags=["-ObjC++", "-std=c++20", "-fobjc-arc"],
-            extra_ldflags=["-framework", "Foundation", "-framework", "Metal"],
+            extra_cflags=[
+                "-ObjC++",
+                "-std=c++20",
+                "-fobjc-arc",
+                f"-I{binding.parent}",
+            ],
+            extra_ldflags=[
+                "-framework",
+                "Foundation",
+                "-framework",
+                "Metal",
+                f"-L{build_directory}",
+                "-luniray_metal",
+                "-Wl,-rpath,@loader_path",
+            ],
             build_directory=str(build_directory),
             verbose=_env_enabled("UNIRAY_NATIVE_VERBOSE"),
         )
@@ -299,6 +376,7 @@ def _load_native(*, force_jit: bool = False, rebuild: bool = False) -> Any:
     _LOAD_INFO.update(
         source="jit",
         path=str(getattr(module, "__file__", build_directory)),
+        core_path=str(core_library),
         build_directory=str(build_directory),
         torch_version=torch_version,
         source_hash=source_hash,
@@ -312,4 +390,10 @@ def load_native() -> Any:
     return _load_native()
 
 
-__all__ = ["load_native", "metal_available", "native_diagnostics", "native_source_hash"]
+__all__ = [
+    "ensure_metal_core",
+    "load_native",
+    "metal_available",
+    "native_diagnostics",
+    "native_source_hash",
+]
