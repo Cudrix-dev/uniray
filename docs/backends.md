@@ -1,29 +1,46 @@
-# Backend profiles: mjbatch, mjwarp, and motrix (#300, #301)
+# Backend profiles: mjbatch, mjwarp, and motrix (#300, #301, #632)
 
-uniray ships three cold-path profiles that produce equivalent immutable
-collision descriptors and bind the **same** caster, pose-sync contract, and
-kernels. Portable callers should consume UniSim's public
-`RayCollisionDescription`; the profile builders below remain engine-specific
-conveniences for direct model access:
+uniray ships three cold-path profiles that bind the **same** caster,
+pose-sync contract, and kernels. None of them converts an engine model into a
+descriptor itself: UniSim owns the conversion from physics-engine state to the
+perception contracts, and every builder below validates its input and
+delegates to the public UniSim projection of its engine (#632). The three
+builders are the entry points for a caller that holds a native model and no
+backend; a caller that owns a backend binds plugins through
+`unisim.perception.PerceptionStack` or `backend.get_ray_collision_description()`
+and never builds a descriptor here.
 
-| Profile | Builder | Input |
-|---|---|---|
-| mjbatch | `uniray.backends.mjbatch.build_collision_description` | `mujoco.MjModel` |
-| mjwarp | `uniray.backends.mjwarp.build_collision_description` | `mujoco_warp.Model` (e.g. from `mujoco_warp.put_model`) |
-| motrix | `uniray.backends.motrix.build_collision_description` | `motrixsim.SceneModel` (e.g. from `motrixsim.load_model` / `load_mjcf_str`) |
+| Profile | Builder | UniSim projection | Input |
+|---|---|---|---|
+| mjbatch | `uniray.backends.mjbatch.build_collision_description` | `unisim.backend.ray_scene.ray_collision_from_mujoco_model` | `mujoco.MjModel` |
+| mjwarp | `uniray.backends.mjwarp.build_collision_description` | `unisim.backend.mjwarp.ray_scene.ray_collision_from_mujoco_warp_model` | `mujoco_warp.Model` (e.g. from `mujoco_warp.put_model`) |
+| motrix | `uniray.backends.motrix.build_collision_description` | `unisim.backend.motrix.ray_scene.ray_collision_from_motrix_scene` | `motrixsim.SceneModel` (e.g. from `motrixsim.load_model` / `load_mjcf_str`) |
 
-All builders snapshot their model's fields into a shared plain-NumPy
-extraction (`uniray.backends.mjbatch._ModelSceneData`) and run one profile-neutral
-descriptor build (`_build_collision_description`), so geom typing, plane-size
-zeroing, mesh dedup, and hfield triangulation behave identically. Each
-profile's runtime import (`mujoco` / `mujoco_warp` / `motrixsim`) is lazy and
-confined to its module; no engine types appear in the returned objects
+Because one projection serves the builders and the UniSim backends, a
+descriptor built here is the descriptor the matching backend serves. Geometry
+the projection cannot read fails closed with
+`unisim.errors.UnsupportedCapabilityError`; nothing is dropped or substituted.
+Each profile's runtime import (`mujoco` / `mujoco_warp` / `motrixsim`) is lazy
+and confined to its module; no engine types appear in the returned objects
 (plain NumPy descriptor, plain `unisim.perception.ray_query.RayCaster`).
-All profile builders return a public geometry-only `RayCollisionDescription`.
-They are conveniences for direct engine-model access and omit adapter-emitted
-semantic tags and body ancestry. Use the backend's
-`get_ray_collision_description()` when a rich query needs those public
-identities.
+
+## What a descriptor carries
+
+- **Collision geoms only.** A geom with `contype == conaffinity == 0` (a
+  MuJoCo visual-only geom) or one Motrix marks `visual_only` is not part of the
+  collision world and is not projected. Geoms keep their native order.
+- **A public body axis.** The world is `world`, a named body keeps its name,
+  and an unnamed body takes the alias `body_<i>` (MuJoCo and MJWarp) or
+  `body_<i + 1>` for link `i` (Motrix, where the world is not a link). Feed
+  poses in the order of `descriptor.scene.body_names`.
+- **Identity.** `geom_names` (`geom_<i>` for an unnamed geom), source-qualified
+  `geom_tags` (`mujoco:geom_group:<n>` or `motrix:collision_group:<n>`), and
+  `body_parent_ids` on the same axis.
+- **Assets.** `mujoco:mesh:<name>` and `mujoco:hfield:<name>` (the index when
+  a model carries no names), `motrix:hfield:<name>`; deduplicated per asset.
+- **A plane's rendering grid.** `geom_sizes` carries MuJoCo's plane size as the
+  model spells it. The contract plane is the infinite `z = 0` plane and the
+  caster ignores the size (`tests/test_known_semantics.py`).
 
 ## mjwarp profile usage
 
@@ -54,9 +71,44 @@ from uniray.backends.mjwarp import rebuild_caster_from_mjwarp
 rebuild_caster_from_mjwarp(caster, mjw.put_model(mutated_mj_model))
 ```
 
-`update_pose`/`trace`/`rebuild` semantics are exactly the mjbatch ones; the
-hot path receives validated host NumPy body pos/quat (wxyz) and never sees an
+`update_pose_tensor`/`trace_tensor`/`rebuild` semantics are exactly the mjbatch
+ones; the hot path receives public body-pose tensors and never sees an
 `MjModel`, `mjwarp.Model`, or `mjwarp.Data`.
+
+## Bind a caster to a backend instead
+
+The profile builders are for a native model without a backend. With a UniSim
+backend the same public code binds the caster for every engine, with no
+engine branch:
+
+```python
+import unisim
+from unisim.perception import PerceptionStack
+
+backend = unisim.create_backend("mjwarp", scene, num_envs=256, body_state_required=True)
+report = backend.get_perception_capabilities()
+unisim.require_perception_support(report, "body_pose", "ray_collision")
+
+stack = PerceptionStack(
+    backend,
+    ray_caster=lambda collision: unisim.create_ray_caster(
+        "uniray", num_envs=256, num_rays=512, collision=collision, device="cuda"
+    ),
+    device="cuda",
+)
+for ctrl in policy:
+    backend.step_tensor(ctrl)
+    stack.publish()  # one pose-plane read feeds every bound plugin
+    hits = stack.ray_caster.trace_tensor(origins, directions, 10.0)
+stack.close()
+```
+
+The pose plane is `PoseTransfer.ALIASED` on MJWarp, where the caster reads the
+backend's device-resident tensors without a transfer, and
+`PoseTransfer.PACKED_PACKET` on MuJoCo and Motrix.
+`tests/test_perception_conformance.py` runs the frozen contract vectors of
+UniSim through this stack for the reference producer, MuJoCo, MJWarp, and
+Motrix.
 
 ## Parity with mjbatch
 
@@ -66,8 +118,9 @@ and rays: hit masks and geom ids are identical and distances agree within
 **ATOL = 1e-4** — worst observed |Δt| **0.0** (bitwise identical on the test
 scene). The only descriptor difference between profiles is float32 rounding
 of the model fields the mjwarp side sources (sizes/local poses ~3e-8), which
-the caster's own float32 device conversion absorbs. Mesh data, including the
-triangulated hfield, is bitwise identical across profiles.
+the caster's own float32 device conversion absorbs, and the names a Warp model
+does not carry. Mesh data, including the triangulated hfield, is bitwise
+identical across profiles.
 
 ## Device-resident pose boundary
 
@@ -99,6 +152,12 @@ collision = build_collision_description(model)  # cold path, plain NumPy out
 caster = create_ray_caster(model, num_envs=256, num_rays=512)  # build + bind
 ```
 
+The builder reads the **compiled** `SceneModel`, never the source MJCF:
+Motrix compiles the source, its fragments, and its generated terrain into one
+native scene, and that scene is not the source (heightfield elevations are
+renormalized and their rows are flipped). A scene without a body is a
+world-only axis.
+
 ### Consumer pose mapping (pose-sync profile)
 
 The hot path is device-resident, exactly like the other profiles — nothing
@@ -124,27 +183,27 @@ caster.update_pose_tensor(
 ```
 
 MotrixSim links are the rigid bodies; the world is not a link, so the
-descriptor numbers the world body 0 and link `i` as body `i + 1`. Note
-`get_link_poses` at init returns the origin for a free joint — MotrixSim
-does not seed the joint from the XML body `pos` the way MuJoCo's `qpos0`
-does (verified on 1.0.0).
+descriptor numbers the world body 0 and link `i` as body `i + 1`, named by its
+link name. Note `get_link_poses` at init returns the origin for a free joint —
+MotrixSim does not seed the joint from the XML body `pos` the way MuJoCo's
+`qpos0` does (verified on 1.0.0).
 
 ### Capability audit
 
-Each row is justified by a test in `tests/test_motrix.py` or a probed SDK
-limit (motrixsim-core 1.0.0, probed on RTX 4090 / Linux x86_64):
+Each row is justified by a test in `tests/test_motrix.py` or by a probe of the
+SDK (motrixsim-core 1.0.0, probed on RTX 4090 / Linux x86_64). "Exact" means
+the caster's answer equals the engine's own `SceneModel.raycast_closest`.
 
 | Geometry kind | Support | Evidence / notes |
 |---|---|---|
-| Infinite plane (`Shape.InfinitePlane`) | **exact** | Maps to the contract's infinite double-sided plane (size zeroed); trace test |
+| Infinite plane (`Shape.InfinitePlane`) | **exact** | Maps to the contract's infinite double-sided plane; trace test |
+| Finite plane (`Shape.Plane`) | **exact** | The engine raycasts it as the infinite plane: a ray 100 m outside a 1×1 plane hits at the same distance as one over its centre (probed). The projection serves the infinite plane and drops the size |
 | Sphere / cuboid / capsule / cylinder / ellipsoid | **exact** | Same size conventions as MuJoCo (radius, half extents, `(radius, half_length)`, radii); capsule z-axis alignment verified via `get_local_aabb`; descriptor + trace tests |
-| Hfield (`Shape.HField`) | **approximate** | Triangulated from the compiled `HField.height_matrix` (verified exact at grid vertices and cell edges end-to-end). Deviations: per-cell triangulation diagonal is unverifiable (no public batch raycast in the SDK; `sample_height` interpolates bilinearly, so cell interiors are smooth there); MotrixSim's solid extends to a very deep z bound (`bound` z low = −1000) vs our no-base-box mapping — rays entering the side walls below z = 0 can differ; above-surface rays match |
+| HField (`Shape.HField`) | **exact** | Triangulated from the compiled `HField.height_matrix` as the double-sided top surface. `tests/test_motrix.py::test_heightfield_rays_match_the_engine_from_every_side` compares 165 rays from above, below, and every side with `raycast_closest`: identical hit masks and distances |
 | Mesh (`Shape.Mesh`) | **unsupported, fails closed** | motrixsim-core 1.0.0 exposes no mesh vertex/face introspection (`GeomMesh` offers only `mesh_name`/scale/transform/AABB; `SceneModel` has no mesh data getter). Building from the AABB would silently change the collision world, so the descriptor build raises `UnsupportedCapabilityError` (test-pinned) |
-| Finite plane (`Shape.Plane`) | **unsupported, fails closed** | No contract equivalent (the contract plane is infinite) |
 | SDF (`Shape.Sdf`) | **unsupported, fails closed** | No contract equivalent |
-| Profile: pose-sync | **implemented** | Host NumPy body pos/quat through `update_pose`, shared caster; link-pose mapping above is test-pinned |
-| Profile: static-map | covered by pose-sync | A materialized caster without `update_pose` traces the identity-pose static scene |
-| Profile: native | **unsupported** | No general batch raycast API in motrixsim-core 1.0.0 (`TerrainScanner` is terrain-only) |
+| Profile: pose-sync | **implemented** | Tensor body-pose sync through `update_pose_tensor`, shared caster; link-pose mapping above is test-pinned |
+| Profile: native | **not used on the hot path** | `SceneModel.raycast_closest` is a single-ray API (`motrixsim.low.enable_immediate_raycast`); uniray batches with its own kernels and uses the native raycast only as the test reference |
 | Outputs | as uniray core | distance/hit/geom_id/body_id/hit_point and optional normals are exact; rich filters and `min_distance` follow the shared core contract |
 
 ### MuJoCo-vs-MotrixSim semantic differences found
@@ -152,14 +211,16 @@ limit (motrixsim-core 1.0.0, probed on RTX 4090 / Linux x86_64):
 1. **Hfield height normalization**: MuJoCo computes heights as
    `elevation * z_scale` raw; MotrixSim renormalizes to
    `(elevation − min) / (max − min) * z_scale` (probed: elevation range
-   1..4 with z scale 0.5 yields heights 0..0.5). The adapter consumes the
+   1..4 with z scale 0.5 yields heights 0..0.5). The projection consumes the
    compiled `height_matrix` directly, so it matches the **MotrixSim**
    collision world — scenes sharing one MJCF produce *different* terrains in
    the two engines, by the engines' own choice.
-2. **Hfield solid depth**: MuJoCo's solid has a finite base box
-   (`−base_depth`); MotrixSim's bound reaches z = −1000 (effectively
-   infinite). Our mapping builds the top surface + skirt walls down to
-   z = 0 and no base box (marked approximate).
+2. **Hfield solid**: `mj_ray` intersects a closed solid (top surface, skirt
+   walls, base box), which the MuJoCo projections build. The Motrix ray test
+   reads the double-sided top surface only: a ray from below reaches it from
+   underneath, and a ray from the side below the surface misses (measured
+   against `raycast_closest`; every solid form disagrees on side rays). The
+   Motrix projection builds the surface.
 3. **Quaternion convention**: MotrixSim poses are `(x, y, z, qx, qy, qz,
    qw)` (xyzw); MuJoCo and the contract are wxyz. Converted on the cold
    path (descriptor) and required in the consumer pose mapping above.
@@ -168,8 +229,9 @@ limit (motrixsim-core 1.0.0, probed on RTX 4090 / Linux x86_64):
 5. **Free-joint init**: `get_link_poses` at init returns the origin for a
    free joint; MotrixSim does not seed from the XML body `pos` (MuJoCo's
    `qpos0` does).
-6. **Geom naming**: MJCF geom names are optional and may be `None`; the
-   fail-closed diagnostics fall back to the geom index.
+6. **Geom and link naming**: MJCF geom and body names are optional and come
+   back as `None`; the fail-closed diagnostics fall back to the geom index,
+   and an unnamed link takes its `body_<i + 1>` alias.
 
 ### MotrixSim environment notes
 
@@ -177,17 +239,22 @@ limit (motrixsim-core 1.0.0, probed on RTX 4090 / Linux x86_64):
   driver 13.0); scene loading and descriptor extraction are host-side, and
   uniray's caster runs on warp as usual — no MotrixSim GPU requirement was
   hit.
-- The adapter never touches `SceneData` on the hot path; `SceneData` appears
-  only in the *consumer* pose mapping (and in tests).
+- The builders never touch `SceneData`; it appears only in the *consumer*
+  pose mapping (and in tests).
 
-## Fail-closed surface (shared with mjbatch)
-- Unknown geom type codes raise `UnsupportedCapabilityError` at descriptor
-  build (hfields are supported via cold-path triangulation).
+## Fail-closed surface (shared by mjbatch)
+- Unknown geom types, a mesh Motrix cannot expose, and an SDF geom raise
+  `UnsupportedCapabilityError` at descriptor build, naming the geometry;
+  hfields are supported via cold-path triangulation.
+- A `unisim-core` that predates the projections raises
+  `OptionalDependencyError` naming the upgrade, instead of an `ImportError`
+  from inside a builder.
 - The legacy `device_output=True` creation kwarg fails closed; the supported
   tensor profile is selected through `bind_pose_layout` after materialization.
 - Dynamic geometry has no hot-path API: a second `materialize` fails, and
   mesh/hfield/geom-data changes require the explicit cold-path `rebuild`
-  (`rebuild_caster_from_mjwarp` for the mjwarp profile).
+  (`rebuild_caster_from_mjwarp` for the mjwarp profile), declared through
+  `RayCasterCapabilities.supports_rebuild`.
 - `mujoco_warp` missing → `OptionalDependencyError` naming the extra;
   `import uniray`, `uniray.backends.mjwarp`, and factory discovery are unaffected.
 
@@ -195,9 +262,7 @@ limit (motrixsim-core 1.0.0, probed on RTX 4090 / Linux x86_64):
 
 - The mjwarp profile reads the **static model only**; it never touches
   `mjwarp.Data` — per-frame physics state enters exclusively through
-  `update_pose` host poses.
-- `mujoco_warp.Model` carries no per-mesh face count; the adapter derives it
-  from `mesh_faceadr`/`nmeshface` (verified against `MjModel` in tests).
+  `update_pose_tensor` poses.
 - Model fields are sourced in float32 on the mjwarp profile (vs float64 from
   `MjModel`); observable descriptor difference is ≤ ~3e-8 and below the
   caster's own float32 device precision.

@@ -95,6 +95,7 @@ class MetalRayCaster(RayCaster):
         supports_body_id=True,
         supports_static_filter=True,
         supports_min_distance=True,
+        supports_rebuild=True,
     )
 
     def __init__(

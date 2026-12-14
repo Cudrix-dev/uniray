@@ -1,14 +1,15 @@
 """MotrixSim-profile adapter tests (#301).
 
-The MotrixSim adapter (``uniray.backends.motrix``) sources the collision descriptor
-from a ``motrixsim.SceneModel`` and feeds the shared profile-neutral
-descriptor build, so the caster, pose-sync contract, and kernels are
+The MotrixSim adapter (``uniray.backends.motrix``) sources the collision
+descriptor from a ``motrixsim.SceneModel`` through the UniSim Motrix
+projection (#632), so the caster, pose-sync contract, and kernels are
 identical to the other profiles. These tests pin: descriptor extraction
-(including the MotrixSim xyzw -> wxyz quat convention and the link -> body
-numbering), the minimal trace through the UniSim plugin contract, hfield
-triangulation against the SDK's compiled ``height_matrix``, the consumer
-link-pose -> update_pose mapping, and the fail-closed surface (mesh geoms,
-finite planes/SDF, device output, dynamic geometry).
+(including the MotrixSim xyzw -> wxyz quat convention, the link -> body
+numbering, the public body axis, and the collision filter), the minimal
+trace through the UniSim plugin contract, hfield triangulation against the
+SDK's compiled ``height_matrix`` and against the engine's own raycasts from
+every side, the consumer link-pose -> update_pose mapping, and the
+fail-closed surface (mesh geoms, SDF, device output, dynamic geometry).
 
 The whole module skips when motrixsim-core is absent (the default dev group
 installs it so CI exercises the MotrixSim profile).
@@ -101,6 +102,8 @@ def test_descriptor_extraction() -> None:
     scene = collision.scene
 
     assert scene.num_bodies == model.num_links + 1 == 3
+    # The world is body 0 and every link is a body named by its link.
+    assert scene.body_names == ("world", "b1", "b2")
     assert scene.geom_types == (
         GeomType.PLANE,
         GeomType.MESH,  # hfield, triangulated
@@ -133,12 +136,110 @@ def test_descriptor_extraction() -> None:
     hfield = model.geoms[1].hfield
     heights = np.asarray(hfield.height_matrix)
     mesh = collision.meshes[0]
-    grid = mesh.points[:16]
+    # The compiled hill is the public asset, and it is its top surface alone.
+    assert mesh.asset_id == "motrix:hfield:hf"
+    assert mesh.points.shape == (16, 3)
+    assert mesh.indices.shape == (18 * 3,)
+    grid = mesh.points
     xs = np.linspace(-1.0, 1.0, 4)
     ys = np.linspace(-1.0, 1.0, 4)
     np.testing.assert_allclose(grid[:, 0], np.tile(xs, 4), atol=1e-6)
     np.testing.assert_allclose(grid[:, 1], np.repeat(ys, 4), atol=1e-6)
     np.testing.assert_allclose(grid[:, 2], heights.reshape(-1), atol=1e-6)
+
+
+def test_public_body_axis_and_collision_filter() -> None:
+    """Links are bodies named by their link; a visual-only geom is not projected."""
+    xml = """
+    <mujoco>
+      <worldbody>
+        <geom type="box" size="0.1 0.2 0.15"/>
+        <geom type="sphere" size="0.3" pos="0.4 0 0" contype="0" conaffinity="0" group="2"/>
+        <body name="b1" pos="0 0 1.0">
+          <freejoint/>
+          <geom name="pad" type="box" size="0.05 0.05 0.05"/>
+          <body pos="0.5 0 0">
+            <geom type="sphere" size="0.1"/>
+          </body>
+        </body>
+      </worldbody>
+    </mujoco>
+    """
+    collision = build_collision_description(ms.load_mjcf_str(xml))
+    # The world is body 0 and link i is body i + 1: a named link keeps its
+    # name, an unnamed one takes the alias body_<i + 1>.
+    assert collision.scene.body_names == ("world", "b1", "body_2")
+    assert collision.scene.geom_types == (GeomType.BOX, GeomType.BOX, GeomType.SPHERE)
+    np.testing.assert_array_equal(collision.scene.geom_body_ids, [0, 1, 2])
+    # Geoms keep their native order; the visual sphere is dropped, not renumbered.
+    assert collision.geom_names == ("geom_0", "pad", "geom_3")
+    assert collision.geom_tags == (("motrix:collision_group:1",),) * 3
+    assert collision.body_parent_ids.tolist() == [-1, 0, 1]
+
+
+def test_heightfield_rays_match_the_engine_from_every_side() -> None:
+    """The compiled hill is the double-sided surface the engine raycasts: no wall, no base."""
+    xml = """
+    <mujoco>
+      <asset>
+        <hfield name="hf" nrow="4" ncol="4" size="1 1 0.5 0.1"
+                elevation="0.2 0.3 0.4 0.5  0.3 0.6 0.5 0.3
+                           0.4 0.5 0.8 0.4  0.2 0.3 0.4 0.6"/>
+      </asset>
+      <worldbody>
+        <geom type="hfield" hfield="hf" pos="0 5 0"/>
+      </worldbody>
+    </mujoco>
+    """
+    model = ms.load_mjcf_str(xml)
+    collision = build_collision_description(model)
+    assert collision.scene.body_names == ("world",)
+
+    rng = np.random.default_rng(632)
+    origins = [
+        [0.0, 5.0, 3.0],
+        [0.0, 5.0, -3.0],
+        [-4.0, 5.0, 0.05],
+        [0.3, 9.0, 0.15],
+        [-0.1, 2.94, -1.5],
+    ]
+    directions = [
+        [0.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [1.0, 1.0, 1.5],
+    ]
+    centre = np.array([0.0, 5.0, 0.3])
+    for _ in range(160):
+        start = centre + rng.normal(size=3) * np.array([3.0, 3.0, 2.0])
+        origins.append(start)
+        directions.append(centre + rng.normal(size=3) * np.array([1.0, 1.0, 0.6]) - start)
+    origins = np.asarray(origins, dtype=np.float64)
+    directions = np.asarray(directions, dtype=np.float64)
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+
+    caster = uniray.create_ray_caster(
+        num_envs=1, num_rays=len(origins), collision=collision, device="cpu"
+    )
+    caster.materialize(collision.scene)
+    result = _trace(caster, origins, directions, max_distance=30.0)
+    caster.close()
+    ms.low.enable_immediate_raycast(model)
+    data = ms.SceneData(model)
+    model.forward_kinematic(data)
+    native = np.array(
+        [
+            float(model.raycast_closest(data, start, direction, 30.0)[0])
+            for start, direction in zip(origins, directions, strict=True)
+        ]
+    )
+    native_hit = np.isfinite(native)
+    assert native_hit.any() and not native_hit.all()
+    np.testing.assert_array_equal(np.array(result.hit)[0], native_hit)
+    np.testing.assert_allclose(
+        np.array(result.distance)[0][native_hit], native[native_hit], atol=ATOL
+    )
 
 
 def test_minimal_trace_through_plugin_contract() -> None:
@@ -216,7 +317,7 @@ def test_pose_sync_from_link_poses() -> None:
 
 def test_mesh_geom_fails_closed() -> None:
     model = ms.load_mjcf_str(MESH_XML)
-    with pytest.raises(UnsupportedCapabilityError, match="vertex/face"):
+    with pytest.raises(UnsupportedCapabilityError, match="no mesh vertex or face introspection"):
         build_collision_description(model)
 
 

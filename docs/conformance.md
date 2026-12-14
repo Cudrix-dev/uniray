@@ -114,11 +114,12 @@ optional-slot disablement.
 
 ## Hfield support (#2)
 
-Hfield geoms are triangulated once at descriptor build
-(`uniray.backends.mjbatch._triangulate_hfield`, top surface ported from
-MuJoCo-LiDAR's `_build_hfield_mesh`) and bound as static meshes, so the
-runtime geom-pose transform applies unchanged. The port is extended into the
-exact closed solid `mj_rayHfield` intersects (mujoco 3.14
+Hfield geoms are triangulated once at descriptor build by the UniSim
+projection (`unisim.backend.mujoco_projection.hfield_triangles`; its
+closed-solid strategy is adapted from MuJoCo-LiDAR's `_build_hfield_mesh`)
+and bound as static meshes, so the runtime geom-pose transform applies
+unchanged. The solid is the exact closed solid `mj_rayHfield` intersects
+(mujoco 3.14
 `src/engine/engine_ray.c`): the top surface grid (`z = elevation * z_scale`,
 same per-cell diagonal as the engine), the four skirt walls of the elevation
 box clipped below the boundary surface line (z from 0 up to the edge
@@ -126,7 +127,9 @@ heights), and the full base box (z in `[-base_depth, 0]`, including the
 interior-facing top at z = 0, replicating the engine's base-box hit for
 inside-base rays). MuJoCo's XML parser stores `hfield_data` with the first
 elevation text row at +y; the triangulation reads the compiled
-`hfield_data` exactly as the engine does.
+`hfield_data` exactly as the engine does. The Motrix projection triangulates
+the same grid as its double-sided top surface only, which is what the Motrix
+ray test reads ([docs/backends.md](backends.md)).
 
 `tests/test_hfield.py` sweeps 512 rays in three families — from above, from
 the sides at all heights (skirt walls), and from below the base (bottom
@@ -161,6 +164,32 @@ closed, descriptor mismatch, wrong caster type). Rebuild-path timings (full
 rebind with a changed mesh, scene-only randomization, post-rebuild trace
 parity, and an amortized rebuild-every-100-traces figure) are measured by
 `benchmarks/bench_rebuild.py` and recorded in docs/benchmark-mjwarp.md.
+Both native casters declare `RayCasterCapabilities.supports_rebuild`, which
+`unisim.perception.PerceptionStack` negotiates before it rebuilds.
+
+## Perception co-design conformance (#632)
+
+`tests/test_perception_conformance.py` runs UniSim's frozen reference
+consumer and contract vectors — the same functions UniSim runs against its
+own backends — with the real UniRay caster:
+
+- `uniray.UNISIM_PERCEPTION_CONTRACT_VERSION` equals
+  `unisim.PERCEPTION_CONTRACT_VERSION`; the UniSim plugin factory refuses a
+  plugin built against another version.
+- `assert_perception_stack_conformance` binds a `PerceptionStack` over the
+  reference producer (`FakeBackend`, CPU), MuJoCo (`HOST_BRIDGE`, a CPU packet
+  published to a CUDA caster), MJWarp (`DEVICE_RESIDENT`, an aliased
+  device-resident pose view, no transfer), and Motrix (its compiled scene).
+  The vectors cover body order, the quaternion convention, static and dynamic
+  rows, selected rows, reset, rebuild, the device declaration, and close.
+  There is no engine branch in the test beyond building each backend.
+- The engine slices need their optional runtimes (`mjbatch` for the MuJoCo
+  backend, `mujoco_warp`, `motrixsim`) and a CUDA device; without them they
+  skip, as the CI-skip discipline below requires.
+
+The builders themselves delegate to the UniSim projections and hold no
+engine-to-contract conversion; [docs/backends.md](backends.md) lists what a
+descriptor carries.
 
 ## Runtime measurement boundary
 

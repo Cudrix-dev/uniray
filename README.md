@@ -49,7 +49,35 @@ trade-off](docs/native-backends.md).
 | mujoco-warp | `uniray.backends.mjwarp.build_collision_description`, `create_ray_caster`, `rebuild_caster_from_mjwarp` |
 | MotrixSim | `uniray.backends.motrix.build_collision_description` |
 
-See [docs/backends.md](docs/backends.md) for capability details.
+Each builder validates its model and delegates to the public UniSim
+projection of its engine; uniray holds no engine-to-contract conversion of
+its own, so a builder returns the descriptor the matching UniSim backend
+serves. With a backend, skip the builders and bind the caster to the
+backend's pose plane, the same code for every engine:
+
+```python
+import unisim
+from unisim.perception import PerceptionStack
+
+unisim.require_perception_support(
+    backend.get_perception_capabilities(), "body_pose", "ray_collision"
+)
+stack = PerceptionStack(
+    backend,
+    ray_caster=lambda collision: unisim.create_ray_caster(
+        "uniray", num_envs=256, num_rays=512, collision=collision, device="cuda"
+    ),
+    device="cuda",
+)
+backend.step_tensor(ctrl)
+stack.publish()  # one pose-plane read; aliased on MJWarp, one packet on MuJoCo and Motrix
+hits = stack.ray_caster.trace_tensor(origins, directions, 10.0)
+stack.close()
+```
+
+See [docs/backends.md](docs/backends.md) for capability details and
+[docs/perception-codesign.md](docs/perception-codesign.md) for the impact
+assessment of the co-design on this repository.
 
 ## Install
 
@@ -147,6 +175,7 @@ rebuild_caster_from_model(caster, model)
 - [Native Metal architecture, HIP reservation, and CUDA evaluation](docs/native-backends.md)
 - [Backends and capability audit](docs/backends.md)
 - [Conformance and known semantics](docs/conformance.md)
+- [Impact assessment of the UniSim perception co-design (#632)](docs/perception-codesign.md)
 - [Benchmark vs mujoco-warp](docs/benchmark-mjwarp.md)
 - [Release process](docs/release.md)
 
