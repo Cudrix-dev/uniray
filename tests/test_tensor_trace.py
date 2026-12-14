@@ -354,6 +354,23 @@ def test_shared_rays_follow_current_tensor_values(caster: Any) -> None:
     _expected_close(second.distance[0], torch.tensor([1.0, 1.0, 4.5]))
 
 
+def test_full_batch_after_selected_env_uses_identity_map(caster: Any) -> None:
+    pose = _pose(caster)
+    pose.pos_w[1, 1, 2] = 7.0
+    caster.update_pose_tensor(pose)
+    origins, directions = _rays(caster._required_tensor_device())
+    selected = caster.trace_tensor(
+        origins,
+        directions,
+        10.0,
+        env_ids=torch.tensor([1], dtype=torch.int64, device=origins.device),
+    )
+    full = caster.trace_tensor(origins, directions, 10.0)
+    _synchronize()
+    _expected_close(selected.distance, torch.tensor([[2.0, 2.0, 5.5]]))
+    _expected_close(full.distance, torch.tensor([[2.0, 2.0, 3.5], [2.0, 2.0, 5.5]]))
+
+
 def test_shared_per_env_selected_and_result_reuse(caster: Any) -> None:
     caster.update_pose_tensor(_pose(caster))
     origins, directions = _rays(caster._required_tensor_device())

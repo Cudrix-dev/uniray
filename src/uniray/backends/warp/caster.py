@@ -204,6 +204,11 @@ class WarpRayCaster(RayCaster):
             dtype=wp.int32,
             device=self._device,
         )
+        self._selected_env_map_dev = wp.array(
+            np.arange(self._num_envs, dtype=np.int32),
+            dtype=wp.int32,
+            device=self._device,
+        )
         self._empty3d_float32 = wp.zeros((0, 0, 0), dtype=wp.float32, device=self._device)
         self._empty2d_int32 = wp.zeros((0, 0), dtype=wp.int32, device=self._device)
 
@@ -663,7 +668,7 @@ class WarpRayCaster(RayCaster):
                         rows_wp,
                         self._num_envs,
                         self._env_id_seen,
-                        self._all_env_map_dev,
+                        self._selected_env_map_dev,
                         self._env_id_error,
                     ],
                     device=self._device,
@@ -709,7 +714,9 @@ class WarpRayCaster(RayCaster):
                         self._geom_xpos_dev,
                         self._geom_xmat_dev,
                         geom_filter,
-                        self._all_env_map_dev,
+                        self._all_env_map_dev
+                        if env_ids is None
+                        else self._selected_env_map_dev,
                         origins_wp,
                         directions_wp,
                         float(limit),
