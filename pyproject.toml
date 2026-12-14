@@ -47,6 +47,8 @@ dev = [
     "pytest",
     "ruff",
     "mypy",
+    # Metal conformance tests compile the Objective-C++ bridge on macOS runners.
+    "ninja",
     # Runtime Torch imports stay lazy inside tensor methods; this is a test-only dev dependency.
     "torch",
     "warp-lang>=1.15",
