@@ -1,0 +1,67 @@
+name: metal-wheel
+
+on:
+  workflow_call:
+    inputs:
+      python:
+        description: CPython version used for the native extension ABI
+        required: true
+        type: string
+      artifact-prefix:
+        description: Prefix for the uploaded wheel artifact
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Prebuilt Metal wheel / Python ${{ inputs.python }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: uniray
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: uniray
+          submodules: recursive
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ inputs.python }}
+      - name: Install the locked native build environment
+        run: uv sync --locked --python '${{ inputs.python }}'
+      - name: Build and inspect the native wheel
+        run: uv run --python '${{ inputs.python }}' python .github/scripts/build_macos_wheel.py
+      - name: Build the local UniSim contract wheel
+        run: uv build --wheel --out-dir .package-unisim third_party/unisim
+      - name: Install the wheel in a clean environment
+        run: |
+          torch_version="$(uv run --python '${{ inputs.python }}' python -c 'import torch; print(torch.__version__)')"
+          uv venv .metal-wheel-venv --python '${{ inputs.python }}'
+          uv pip install --python .metal-wheel-venv/bin/python \
+            "torch==$torch_version" numpy pytest 'warp-lang>=1.15'
+          uv pip install --python .metal-wheel-venv/bin/python --no-deps --no-index \
+            --find-links .package-unisim unisim-core
+          uv pip install --python .metal-wheel-venv/bin/python --no-deps dist-metal/*.whl
+      - name: Verify prebuilt loading without a JIT fallback
+        env:
+          UNIRAY_REQUIRE_PREBUILT: "1"
+          UNIRAY_CACHE_DIR: ${{ runner.temp }}/uniray-must-stay-empty
+        run: |
+          .metal-wheel-venv/bin/uniray info
+          .metal-wheel-venv/bin/uniray compile
+          .metal-wheel-venv/bin/uniray smoke-test
+          .metal-wheel-venv/bin/python -m pytest -q tests/test_metal.py tests/test_metal_parity.py
+          test ! -e "$UNIRAY_CACHE_DIR"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.artifact-prefix }}-metal-wheel-py${{ inputs.python }}
+          path: uniray/dist-metal/*.whl
+          if-no-files-found: error

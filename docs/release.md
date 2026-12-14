@@ -1,11 +1,23 @@
 # Release runbook
 
-`uniray` is published as the pure-Python distribution `uniray`. Production
-publishing is automated by `.github/workflows/release.yml`: a matching `v*`
-tag first triggers version, prior-CI, package, metadata, pure-wheel, sdist,
-wheel-install, and CPU Warp smoke checks. Publishing then uses GitHub trusted
+`uniray` is published as a source distribution, a pure-Python source/JIT wheel,
+and Apple-silicon Metal wheels for CPython 3.11–3.13. Production publishing is
+automated by `.github/workflows/release.yml`: a matching `v*` tag first triggers
+version, prior-CI, package, metadata, sdist, wheel-install, and CPU Warp smoke
+checks. The reusable `metal-wheel.yml` workflow also builds every native wheel,
+installs it into a clean environment, and runs the real Metal test suite with
+`UNIRAY_REQUIRE_PREBUILT=1`; a silent JIT fallback therefore fails the release.
+
+A native wheel contains a CPython/PyTorch-specific bridge and a manifest with
+the Python tag, exact Torch version, architecture, deployment target, and native
+source hash. The loader accepts only an exact match. Its platform tag is
+`macosx_26_0_arm64` by default because the current shaders require Metal Shading
+Language 4.0. Other systems and Torch versions use the source/JIT wheel and need
+Xcode command-line tools.
+
+Publishing waits for all distribution jobs and then uses GitHub trusted
 publishing from the protected `pypi` environment. A successful publish creates
-the GitHub Release and attaches the source distribution and wheel.
+the GitHub Release and attaches the source distribution and all four wheels.
 
 The repository administrator must configure the PyPI trusted publisher once
 with owner `unilabsim`, repository `uniray`, workflow `release.yml`, and

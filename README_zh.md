@@ -51,11 +51,23 @@ Metal 使用原生 compute kernel 和 Torch MPS 零拷贝存储，在调用方�
 
 ```bash
 uv pip install uniray                 # Warp 后端
-uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS 构建工具
+uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS
 ```
 
 Apple 芯片上沿用同一个生命周期，传入 `device="mps"`（或 `backend="metal"`）即可。
-原生桥接与 shader 在冷路径编译，需要 Xcode 命令行工具。
+发布流程为 CPython 3.11–3.13 构建 Apple 芯片原生 wheel。当 Python、PyTorch
+和原生源码清单与 wheel 匹配时，直接加载预编译桥接库，不需要 Xcode 命令行工具。
+其他环境自动使用带缓存的源码构建，需要 Xcode 命令行工具和 `ninja`。
+
+```bash
+uniray info          # 查看预编译兼容性与缓存诊断
+uniray compile       # 显式加载或构建原生后端
+uniray smoke-test    # 通过已安装的 Metal 后端执行真实求交
+```
+
+macOS 默认 JIT 缓存位于 `~/Library/Caches/uniray`。可通过
+`UNIRAY_CACHE_DIR` 修改位置，通过 `UNIRAY_FORCE_JIT=1` 忽略预编译库，
+或通过 `UNIRAY_REQUIRE_PREBUILT=1` 禁止 JIT 回退。
 
 开发时请连同子模块克隆并安装可选运行时：
 

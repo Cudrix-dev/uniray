@@ -25,6 +25,9 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 
+[project.scripts]
+uniray = "uniray.cli:main"
+
 [project.optional-dependencies]
 # GPU/CPU ray tracing runtime (Warp kernels, BVH, mesh acceleration).
 warp = ["warp-lang>=1.15"]
@@ -50,6 +53,7 @@ dev = [
     # Metal conformance tests compile the Objective-C++ bridge on macOS runners.
     "ninja",
     # Runtime Torch imports stay lazy inside tensor methods; this is a test-only dev dependency.
+    # Native wheel manifests additionally record the exact prebuilt Torch ABI.
     "torch",
     "warp-lang>=1.15",
     "mujoco>=4.1.0",

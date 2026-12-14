@@ -57,12 +57,25 @@ Requires Python `>=3.11,<3.14`.
 
 ```bash
 uv pip install uniray                 # Warp backend
-uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS build tools
+uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS
 ```
 
 On Apple silicon, pass `device="mps"` (or `backend="metal"`) to the same
-quickstart lifecycle. The native bridge and shaders compile on the cold path;
-Xcode command-line tools are required.
+quickstart lifecycle. Release builds include native Apple-silicon wheels for
+CPython 3.11–3.13. When the installed Python, PyTorch, and native-source
+manifest match the wheel, the bridge loads directly and Xcode command-line
+tools are not required. Other environments automatically use the cached source
+build and require Xcode command-line tools and `ninja`.
+
+```bash
+uniray info          # show prebuilt compatibility and cache diagnostics
+uniray compile       # explicitly load or build the native backend
+uniray smoke-test    # trace a real ray through the installed Metal backend
+```
+
+The default JIT cache is `~/Library/Caches/uniray` on macOS. Set
+`UNIRAY_CACHE_DIR` to override it, `UNIRAY_FORCE_JIT=1` to ignore prebuilt
+binaries, or `UNIRAY_REQUIRE_PREBUILT=1` to fail instead of using JIT.
 
 For development, clone with submodules and install the optional runtimes:
 
