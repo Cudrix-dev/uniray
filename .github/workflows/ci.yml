@@ -114,3 +114,15 @@ jobs:
             uniray/dist/*.tar.gz
             uniray/dist/*.whl
           if-no-files-found: error
+
+  metal-wheel:
+    name: Native Metal wheel
+    needs: [check, typecheck]
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    uses: ./.github/workflows/metal-wheel.yml
+    with:
+      python: ${{ matrix.python }}
+      artifact-prefix: ci
