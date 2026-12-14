@@ -298,6 +298,9 @@ static inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
     }
     node = stack_size > 0 ? stack[--stack_size] : -1;
   }
+  // A miss must not inherit the caller's closest distance. Otherwise the
+  // top-level tie-breaker can replace the real hit geom with this non-hit geom.
+  if (best.distance == max_distance) best.distance = kNoHit;
   return best;
 }
 

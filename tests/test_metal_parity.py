@@ -170,3 +170,20 @@ def test_mesh_random_rays_and_min_distance_parity() -> None:
     _assert_result_parity(metal, warp)
     metal, warp = _trace_pair(collision, origins, directions, min_distance=2.1)
     _assert_result_parity(metal, warp)
+
+
+def test_multiple_mesh_instances_keep_hit_geom_id() -> None:
+    from benchmarks.bench_metal import _mesh_collision
+
+    collision = _mesh_collision()
+    rng = np.random.default_rng(7)
+    origins = np.zeros((512, 3), dtype=np.float32)
+    origins[:, 0] = rng.uniform(-4.0, 4.0, 512)
+    origins[:, 1] = rng.uniform(-4.0, 4.0, 512)
+    origins[:, 2] = rng.uniform(2.0, 4.0, 512)
+    targets = rng.uniform(-1.0, 1.0, (512, 3)).astype(np.float32)
+    targets[:, 2] = rng.uniform(0.0, 0.8, 512)
+    directions = targets - origins
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    metal, warp = _trace_pair(collision, origins, directions)
+    _assert_result_parity(metal, warp)
