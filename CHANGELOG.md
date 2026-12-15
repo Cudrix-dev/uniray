@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added an opt-in NVIDIA OptiX backend with hardware triangle GAS traversal, analytic intersection programs, per-environment TLAS refit, dynamic geometry, static filters, rich Torch outputs, and caller-stream execution.
+- Added a Python/Torch-ABI-independent prebuilt OptiX manylinux wheel, source/JIT fallback, manifest diagnostics, and `uniray compile` / `smoke-test` backend selection.
+- Added OptiX/Warp parity tests and a reproducible uniray/mujoco-warp OptiX correctness and throughput benchmark.
+
 - Implemented the UniRay half of the UniSim perception co-design (unilabsim/unisim#632); see [docs/perception-codesign.md](docs/perception-codesign.md) for the impact assessment. Requires a `unisim-core` that carries the public projections.
 - Added `uniray.UNISIM_PERCEPTION_CONTRACT_VERSION` (`1`), the perception contract version the package is built against; the UniSim plugin factory refuses a plugin built against another version.
 - Added `tests/test_perception_conformance.py`: UniSim's frozen reference consumer and contract vectors (`assert_perception_stack_conformance`) run with the real UniRay caster over the reference producer on CPU, MuJoCo (`HOST_BRIDGE` packet published to CUDA), MJWarp (`DEVICE_RESIDENT` aliased pose view), and Motrix, covering body order, quaternions, static and dynamic rows, selected rows, reset, rebuild, device, and close.

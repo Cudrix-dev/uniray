@@ -6,6 +6,7 @@ build/
 dist/
 dist_raw/
 dist-metal/
+dist-optix/
 .build/
 
 # uv / virtual environments

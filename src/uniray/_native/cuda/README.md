@@ -1,8 +1,9 @@
 # Native CUDA migration boundary
 
-A future CUDA backend should include `include/uniray/geometry.h`, consume the
-same host-built flat BVH arrays, and implement the Metal-equivalent stages with
-CUDA kernels and the caller's current Torch CUDA stream.
+The OptiX backend in `_native/optix` includes `include/uniray/geometry.h` and
+implements the native stages with CUDA kernels, OptiX acceleration structures,
+and the caller's current Torch CUDA stream. A future non-OptiX CUDA backend can
+consume the same host-built flat BVH arrays.
 
 Do not fork the public lifecycle, output conventions, or narrow-phase math.
 Keep Warp available as the conformance oracle and default until per-profile

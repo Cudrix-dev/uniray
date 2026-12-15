@@ -1,5 +1,12 @@
 # Third-party attribution
 
+## NVIDIA OptiX SDK headers
+
+The unmodified OptiX 9.0.0 headers under `src/uniray/_native/optix/include` are
+from https://github.com/NVIDIA/optix-dev/tree/v9.0.0/include and are licensed
+under BSD-3-Clause. The license and attribution files are preserved beside the
+headers as `src/uniray/_native/optix/LICENSE.txt` and `license_info.txt`.
+
 ## MuJoCo-LiDAR
 
 The analytic ray-primitive intersection functions and BVH/AABB trace kernels in

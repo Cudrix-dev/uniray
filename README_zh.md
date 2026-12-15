@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-`uniray` 是基于原生 Metal 和 Warp、GPU 常驻的光线投射插件，实现
+`uniray` 是基于原生 Metal、OptiX 和 Warp、GPU 常驻的光线投射插件，实现
 [UniSim](https://github.com/unilabsim/unisim) 的 `RayCaster` 契约
 （`unisim.perception.ray_query`）。它通过
 `unisim.factory.create_ray_caster("uniray", ...)` 惰性构造，只提供 Torch 生命周期：
@@ -28,6 +28,7 @@
 | 运行时 | 选择方式 | 状态 |
 | --- | --- | --- |
 | 原生 Metal | `device="mps"` 或 `backend="metal"` | Apple 芯片；解析图元、两层 mesh BVH、动态 refit、完整输出 |
+| NVIDIA OptiX | `backend="optix"` | CUDA；硬件 mesh 遍历、解析图元、逐环境 TLAS refit、完整输出 |
 | NVIDIA Warp | `backend="warp"` / 默认 | CUDA 和 CPU 参考路径 |
 | HIP | `backend="hip"` | 已预留；实现前明确报不支持 |
 
@@ -77,7 +78,16 @@ stack.close()
 ```bash
 uv pip install uniray                 # Warp 后端
 uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS
+uv pip install 'uniray[optix]'        # NVIDIA OptiX + Torch CUDA
 ```
+
+OptiX 通过 `backend="optix"`、`device="cuda:0"` 显式启用，目前支持 Linux。
+`manylinux_2_28_x86_64` wheel 自带 CPython 3.11–3.13 共用的预编译核心和 PTX，
+常规安装不需要 `nvcc`，也无需单独下载 SDK。其他 Linux 环境使用 universal
+源码/JIT wheel，需要 CUDA 工具链，缓存位于 `~/.cache/uniray/optix`。驱动需兼容
+OptiX 9.0。可用 `uniray info`、`uniray compile --backend optix` 和
+`uniray smoke-test --backend optix` 检查安装。默认后端仍是 Warp；逐环境姿态
+refit 的性能取舍见 [原生后端设计](docs/native-backends.md)。
 
 Apple 芯片上沿用同一个生命周期，传入 `device="mps"`（或 `backend="metal"`）即可。
 发布流程为 CPython 3.11–3.13 构建 Apple 芯片原生 wheel。当 Python、PyTorch

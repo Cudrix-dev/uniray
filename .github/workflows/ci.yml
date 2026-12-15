@@ -126,3 +126,10 @@ jobs:
     with:
       python: ${{ matrix.python }}
       artifact-prefix: ci
+
+  optix-wheel:
+    name: Native OptiX wheel
+    needs: [check, typecheck]
+    uses: ./.github/workflows/optix-wheel.yml
+    with:
+      artifact-prefix: ci
