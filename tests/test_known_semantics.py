@@ -100,12 +100,13 @@ def test_plane_sizes_are_ignored_and_hits_are_double_sided() -> None:
         caster.close()
 
 
-def test_mjbatch_zeroes_mjcf_plane_rendering_grid() -> None:
+def test_plane_ignores_its_mjcf_rendering_grid() -> None:
+    """The UniSim projection carries the grid; the caster must not read it as geometry."""
     model = mujoco.MjModel.from_xml_string(
         '<mujoco><worldbody><geom type="plane" size="5 5 0.1"/></worldbody></mujoco>'
     )
     collision = build_collision_description(model)
-    np.testing.assert_array_equal(collision.scene.geom_sizes[0], np.zeros(3))
+    np.testing.assert_allclose(collision.scene.geom_sizes[0], [5.0, 5.0, 0.1])
     caster = uniray.create_ray_caster(num_envs=1, num_rays=1, collision=collision)
     caster.materialize(collision.scene)
     try:

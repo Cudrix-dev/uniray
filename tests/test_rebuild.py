@@ -145,6 +145,13 @@ def _assert_matches(caster, references) -> np.ndarray:
     return distances
 
 
+def test_caster_declares_the_cold_path_rebuild() -> None:
+    """``supports_rebuild`` is what the UniSim perception stack negotiates on."""
+    _, _, _, caster = _make_caster(BASE_XML)
+    assert caster.get_ray_capabilities().supports_rebuild
+    caster.close()
+
+
 def test_rebuild_tracks_geom_size_and_local_pose_change() -> None:
     model, data, _, caster = _make_caster(BASE_XML)
     references = _pose_and_reference(model, data, caster, [POSE_A] * NUM_ENVS)

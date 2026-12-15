@@ -17,7 +17,13 @@ if TYPE_CHECKING:
 
 __version__ = "0.3.0"
 
-__all__ = ["__version__", "create_ray_caster"]
+#: The UniSim perception contract version this package was built against
+#: (#632): the ``RayCaster`` interface, the descriptors it consumes, and the
+#: body-pose plane it reads. ``unisim.create_ray_caster("uniray", ...)``
+#: refuses a package built against another version.
+UNISIM_PERCEPTION_CONTRACT_VERSION = 1
+
+__all__ = ["UNISIM_PERCEPTION_CONTRACT_VERSION", "__version__", "create_ray_caster"]
 
 
 def _resolve_backend(backend: str, device: Any | None) -> str:

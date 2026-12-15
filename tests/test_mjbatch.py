@@ -1,4 +1,11 @@
-"""Cold-path mjbatch builder tests (#298)."""
+"""Cold-path mjbatch builder tests (#298).
+
+The builder delegates to the UniSim MuJoCo-family projection (#632); these
+tests pin what a caller of uniray sees of it: the public body axis, the
+collision filter, identity and tags, mesh and heightfield assets, the
+fail-closed surface, and the one thing the descriptor carries that the caster
+must ignore, a plane's rendering grid (``tests/test_known_semantics.py``).
+"""
 
 from __future__ import annotations
 
@@ -36,6 +43,9 @@ def test_descriptor_matches_mjmodel() -> None:
     scene = collision.scene
 
     assert scene.num_bodies == model.nbody
+    # The public body axis of the UniSim backends: MuJoCo's world body keeps
+    # its name and an unnamed body is body_<i>.
+    assert scene.body_names == ("world", "body_1")
     assert scene.geom_types == (
         GeomType.PLANE,
         GeomType.MESH,
@@ -46,11 +56,30 @@ def test_descriptor_matches_mjmodel() -> None:
     np.testing.assert_array_equal(scene.geom_body_ids, model.geom_bodyid)
     np.testing.assert_allclose(scene.geom_local_pos, model.geom_pos)
     np.testing.assert_allclose(scene.geom_local_quat, model.geom_quat)
-    # The plane size (a rendering grid in MuJoCo) is zeroed so the caster
-    # honors the contract's infinite-plane semantics; capsule keeps the
-    # MuJoCo-style (radius, half_length, 0) layout.
-    np.testing.assert_array_equal(scene.geom_sizes[0], np.zeros(3))
+    # Capsule keeps the MuJoCo-style (radius, half_length, 0) layout.
     np.testing.assert_allclose(scene.geom_sizes[4], [0.05, 0.2, 0.0])
+    # Identity rides on the same axis: geom aliases, source-qualified group
+    # tags, and the body tree.
+    assert collision.geom_names == tuple(f"geom_{index}" for index in range(5))
+    assert collision.geom_tags == (("mujoco:geom_group:0",),) * 5
+    assert collision.body_parent_ids.tolist() == [-1, 0]
+
+
+def test_visual_only_geoms_are_not_projected() -> None:
+    """A geom with no collision type or affinity is not part of the collision world."""
+    xml = """
+    <mujoco>
+      <worldbody>
+        <geom type="sphere" size="0.3" pos="0.4 0 0" contype="0" conaffinity="0" group="2"/>
+        <geom type="box" size="0.1 0.1 0.1"/>
+      </worldbody>
+    </mujoco>
+    """
+    collision = build_collision_description(mujoco.MjModel.from_xml_string(xml))
+    # Geoms keep their native order; the visual sphere is dropped, not renumbered.
+    assert collision.scene.geom_types == (GeomType.BOX,)
+    assert collision.geom_names == ("geom_1",)
+    assert collision.geom_tags == (("mujoco:geom_group:0",),)
 
 
 def test_meshes_are_deduplicated_by_data_id() -> None:
@@ -59,6 +88,8 @@ def test_meshes_are_deduplicated_by_data_id() -> None:
 
     assert len(collision.meshes) == 1
     mesh = collision.meshes[0]
+    # Assets carry the public identity the UniSim backends give them.
+    assert mesh.asset_id == "mujoco:mesh:tet"
     assert mesh.points.shape == (4, 3)
     assert mesh.indices.shape == (12,)
     np.testing.assert_array_equal(collision.geom_mesh_ids, [-1, 0, 0, -1, -1])
@@ -92,6 +123,7 @@ def test_hfield_geom_is_triangulated_into_a_static_mesh() -> None:
     np.testing.assert_array_equal(collision.geom_mesh_ids, [0, 0])
     assert len(collision.meshes) == 1
     mesh = collision.meshes[0]
+    assert mesh.asset_id == "mujoco:hfield:hf"
     # Top surface: 6 grid vertices (ported triangulation), then skirt-wall and
     # base-box vertices for the closed mj_ray solid.
     assert mesh.points.shape == (6 + 24 + 8, 3)
@@ -126,7 +158,7 @@ def test_unknown_geom_code_fails_closed() -> None:
         "<mujoco><worldbody><geom type='sphere' size='0.1'/></worldbody></mujoco>"
     )
     model.geom_type[0] = 42  # not a real mjtGeom code; exercises the fail-closed path
-    with pytest.raises(UnsupportedCapabilityError, match="geom type codes"):
+    with pytest.raises(UnsupportedCapabilityError, match="MuJoCo geom type 42"):
         build_collision_description(model)
 
 

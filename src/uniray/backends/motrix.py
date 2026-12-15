@@ -1,78 +1,60 @@
 """Cold-path ``motrixsim.SceneModel`` → collision descriptor builder (#301).
 
-This is the MotrixSim profile of the uniray adapter: it reads geom shapes,
-sizes, local poses, link ownership, and hfield height data out of a loaded
-``motrixsim.SceneModel`` (e.g. from ``motrixsim.load_model`` or
-``load_mjcf_str``), converts them to plain NumPy on the cold path, and feeds
-the shared, profile-neutral descriptor build in ``uniray.backends.mjbatch``. The
-result is the same immutable :class:`RayCollisionDescription` — the caster, the
-pose-sync contract, and the hot path are identical for all profiles. No
-``motrixsim`` API is touched after descriptor construction; in particular
-nothing Motrix-side runs on the ``update_pose``/``trace`` hot path.
+UniSim owns the conversion from a physics-engine model to the perception
+contracts (#632); the Motrix projection is
+``unisim.backend.motrix.ray_scene.ray_collision_from_motrix_scene``, which
+reads a loaded ``motrixsim.SceneModel`` (e.g. from ``motrixsim.load_model`` or
+``load_mjcf_str``). This module is the uniray entry point for a caller that
+holds the native scene and no backend: it checks its input, delegates to that
+projection, and reports geometry the projection cannot read as the
+fail-closed :class:`~unisim.errors.UnsupportedCapabilityError`. A caller that
+owns a backend binds plugins through ``unisim.perception.PerceptionStack`` or
+``backend.get_ray_collision_description()`` and never builds a descriptor
+here. The caster, the pose-sync contract, and the hot path are identical for
+all profiles, and no ``motrixsim`` API is touched after descriptor
+construction.
 
-Semantic mapping (MotrixSim → contract), verified by probes against
-motrixsim-core 1.0.0 and pinned by tests/test_motrix.py:
+What the compiled ``SceneModel`` is, verified against the Motrix runtime and
+pinned by tests/test_motrix.py:
 
-- MotrixSim ``Shape`` values map onto MuJoCo-style primitives with the same
-  size conventions (sphere radius, cuboid half extents, capsule/cylinder
-  ``(radius, half_length)`` with a z-aligned axis, ellipsoid radii).
-- Geom ``local_pose`` is ``(x, y, z, qx, qy, qz, qw)``; the contract uses
-  wxyz quaternions, so the quat part is reordered here.
+- It is not the source MJCF. Motrix compiles the source, its fragments, and
+  its generated terrain into one native scene; heightfield elevations are
+  renormalized and their rows are flipped, so re-parsing the source would
+  describe a different world.
+- Geom ``local_pose`` is ``(x, y, z, qx, qy, qz, qw)``; the contract uses wxyz
+  quaternions, so the quat part is reordered.
 - MotrixSim links are the rigid bodies; the world is not a link. The
-  descriptor numbers the world body 0 and link ``i`` as body ``i + 1``.
+  descriptor numbers the world body 0, named ``world``, and link ``i`` as body
+  ``i + 1``, named by its link name (``body_<i + 1>`` for an unnamed link).
   Consumers read link poses via ``SceneModel.get_link_poses(data)``
   (``(num_links, 7)``, xyz + xyzw), prepend the identity world row, convert
-  to wxyz, and pass them to ``update_pose`` — the pose-sync profile.
-- Hfields are triangulated from MotrixSim's compiled ``HField.height_matrix``
-  (meters, row 0 at y = −ry, col 0 at x = −rx — the same layout the shared
-  triangulation consumes). Note MotrixSim normalizes elevation to
-  ``(z − min) / (max − min) * z_scale`` where MuJoCo uses ``z * z_scale``
-  raw, and its collision solid extends to a very deep z bound instead of
-  MuJoCo's finite base box; using the compiled heights matches the Motrix
-  collision world, with the remaining differences marked approximate in the
-  capability audit (docs/backends.md).
+  to wxyz, and pass them to ``update_pose`` in the order of
+  ``descriptor.scene.body_names`` — the pose-sync profile.
+- Only collision geoms are projected: a geom Motrix marks visual-only has no
+  collision group or affinity and is dropped, as the engine drops it.
+- A heightfield is triangulated from the compiled ``HField.height_matrix``
+  (metres, row 0 at y = −ry, col 0 at x = −rx) as the double-sided top
+  surface the Motrix ray test reads: MotrixSim has none of the skirt walls and
+  base box ``mj_ray`` intersects.
 - ``Shape.Mesh`` fails closed: motrixsim-core 1.0.0 exposes no mesh
   vertex/face introspection (only name/AABB), so a mesh descriptor cannot be
-  built without silently changing the collision world. ``Shape.Plane``
-  (finite) and ``Shape.Sdf`` have no contract equivalent and likewise fail
-  closed.
+  built without silently changing the collision world. ``Shape.Sdf`` and an
+  unknown shape have no contract equivalent and likewise fail closed. A
+  ``Shape.Plane`` compiles to the infinite plane and collides as one, so its
+  source size is not geometry.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-from unisim.errors import OptionalDependencyError, UnsupportedCapabilityError
+from unisim.errors import OptionalDependencyError
 from unisim.perception.ray_query import RayCollisionDescription
 
-from .mjbatch import _build_collision_description, _ModelSceneData
+from ._common import project_collision, unisim_projection
 
 if TYPE_CHECKING:
     from unisim.perception.ray_query import RayCaster
-
-# MotrixSim Shape -> MuJoCo mjtGeom code (the shared descriptor build keys on
-# the MuJoCo numbering). Verified against motrixsim-core 1.0.0.
-_MOTRIX_SHAPE_TO_MJ_CODE = {
-    "InfinitePlane": 0,
-    "HField": 1,
-    "Sphere": 2,
-    "Capsule": 3,
-    "Ellipsoid": 4,
-    "Cylinder": 5,
-    "Cuboid": 6,
-}
-
-_MOTRIX_UNSUPPORTED_SHAPES = {
-    "Mesh": "motrixsim-core 1.0.0 exposes no mesh vertex/face introspection "
-    "(only mesh_name/AABB), so a collision descriptor cannot be built without "
-    "changing the collision world",
-    "Plane": "MotrixSim finite planes have no contract equivalent; the contract "
-    "plane is the infinite double-sided local z = 0 plane",
-    "Sdf": "SDF geoms have no contract equivalent",
-}
-
-_XYZW_TO_WXYZ = [3, 0, 1, 2]
 
 
 def _import_motrixsim() -> Any:
@@ -86,120 +68,37 @@ def _import_motrixsim() -> Any:
     return motrixsim
 
 
-def _shape_name(geom: Any) -> str:
-    shape = geom.shape
-    return getattr(shape, "name", None) or str(shape).split(".")[-1]
+def _link_names(scene_model: Any) -> tuple[str, ...]:
+    """Name every link body in link-index order: its link name, or ``body_<i + 1>``.
+
+    Motrix spells an unnamed link ``None``; the alias is the one the
+    MuJoCo-family projection gives an unnamed body.
+    """
+    return tuple(
+        str(link.name) if link.name else f"body_{int(link.index) + 1}" for link in scene_model.links
+    )
 
 
 def build_collision_description(scene_model: Any) -> RayCollisionDescription:
     """Read a ``motrixsim.SceneModel`` once and freeze it into a descriptor.
 
-    Plane sizes are zeroed (contract infinite-plane semantics) and hfields
-    are triangulated once from the compiled ``height_matrix`` — both via the
-    shared profile-neutral build. Unsupported shapes (mesh, finite plane,
-    SDF) fail closed with :class:`unisim.errors.UnsupportedCapabilityError`;
-    nothing is silently dropped or replaced.
+    The descriptor is the UniSim projection of the compiled scene: collision
+    geoms on their public body axis and heightfields triangulated once from
+    the compiled ``height_matrix`` as the surface the engine raycasts.
+    Unsupported shapes (mesh, SDF, unknown) fail closed with
+    :class:`unisim.errors.UnsupportedCapabilityError`; nothing is silently
+    dropped or replaced.
     """
     motrixsim = _import_motrixsim()
     if not isinstance(scene_model, motrixsim.SceneModel):
         raise TypeError(
             f"scene_model must be a motrixsim.SceneModel, got {type(scene_model).__name__}"
         )
-    return _build_collision_description(_scene_data_from_motrix(scene_model))
-
-
-def _scene_data_from_motrix(scene_model: Any) -> _ModelSceneData:
-    """Snapshot the descriptor inputs out of a ``motrixsim.SceneModel``."""
-    geoms = list(scene_model.geoms)
-    num_geoms = len(geoms)
-    geom_type_codes = np.zeros(num_geoms, dtype=np.int64)
-    geom_sizes = np.zeros((num_geoms, 3))
-    geom_pos = np.zeros((num_geoms, 3))
-    geom_quat = np.zeros((num_geoms, 4))
-    geom_body_ids = np.zeros(num_geoms, dtype=np.intp)
-    geom_data_ids = np.full(num_geoms, -1, dtype=np.int64)
-
-    unsupported: list[str] = []
-    for geom in geoms:
-        name = _shape_name(geom)
-        if name in _MOTRIX_UNSUPPORTED_SHAPES:
-            label = geom.name or f"#{geom.index}"
-            unsupported.append(f"geom {label} ({name}): {_MOTRIX_UNSUPPORTED_SHAPES[name]}")
-            continue
-        code = _MOTRIX_SHAPE_TO_MJ_CODE.get(name)
-        if code is None:
-            unsupported.append(f"geom #{geom.index} has unknown MotrixSim shape '{name}'")
-            continue
-        index = int(geom.index)
-        geom_type_codes[index] = code
-        geom_sizes[index] = np.asarray(geom.size, dtype=np.float64)[:3]
-        local_pose = np.asarray(geom.local_pose, dtype=np.float64)
-        geom_pos[index] = local_pose[:3]
-        geom_quat[index] = local_pose[3:7][_XYZW_TO_WXYZ]  # Motrix xyzw -> contract wxyz
-        link = geom.link
-        # The world is not a link in MotrixSim; world geoms bind to body 0.
-        geom_body_ids[index] = 0 if link is None else int(link.index) + 1
-        if name == "HField":
-            geom_data_ids[index] = int(geom.hfield.index)
-    if unsupported:
-        details = "; ".join(unsupported)
-        raise UnsupportedCapabilityError(
-            f"uniray motrix profile does not support: {details}. No geometry was "
-            "dropped or substituted; remove the unsupported geoms or use a "
-            "different profile"
-        )
-
-    # Hfields: feed the shared triangulation MotrixSim's compiled heights
-    # (meters) with a unit z scale and no base box, and the x/y extents from
-    # the hfield bound. All model hfields are snapshotted so geom_data_ids
-    # (the raw HField.index) stays aligned with the slot arrays.
-    num_hfields = int(scene_model.num_hfields)
-    hfield_nrow = np.zeros(num_hfields, dtype=np.int64)
-    hfield_ncol = np.zeros(num_hfields, dtype=np.int64)
-    hfield_adr = np.zeros(num_hfields, dtype=np.int64)
-    hfield_size = np.zeros((num_hfields, 4))
-    hfield_data_parts: list[np.ndarray] = []
-    for hfield_id in range(num_hfields):
-        hfield = scene_model.get_hfield(hfield_id)
-        heights = np.asarray(hfield.height_matrix, dtype=np.float64)
-        nrow, ncol = int(hfield.nrow), int(hfield.ncol)
-        if heights.shape != (nrow, ncol):
-            raise UnsupportedCapabilityError(
-                f"motrixsim hfield {hfield_id} height_matrix shape {heights.shape} "
-                f"does not match ({nrow}, {ncol}); cannot build the collision world"
-            )
-        bound = np.asarray(hfield.bound, dtype=np.float64)
-        hfield_nrow[hfield_id] = nrow
-        hfield_ncol[hfield_id] = ncol
-        hfield_adr[hfield_id] = sum(part.size for part in hfield_data_parts)
-        hfield_size[hfield_id] = [
-            0.5 * (bound[3] - bound[0]),
-            0.5 * (bound[4] - bound[1]),
-            1.0,  # heights are already in meters
-            0.0,  # no finite base box in the MotrixSim solid
-        ]
-        hfield_data_parts.append(heights.reshape(-1))
-    hfield_data = np.concatenate(hfield_data_parts) if hfield_data_parts else np.zeros(0)
-
-    return _ModelSceneData(
-        num_bodies=int(scene_model.num_links) + 1,
-        geom_type_codes=geom_type_codes,
-        geom_sizes=geom_sizes,
-        geom_pos=geom_pos,
-        geom_quat=geom_quat,
-        geom_body_ids=geom_body_ids,
-        geom_data_ids=geom_data_ids,
-        mesh_vert_adr=np.zeros(0, dtype=np.int64),
-        mesh_vert_num=np.zeros(0, dtype=np.int64),
-        mesh_face_adr=np.zeros(0, dtype=np.int64),
-        mesh_face_num=np.zeros(0, dtype=np.int64),
-        mesh_vert=np.zeros((0, 3), dtype=np.float32),
-        mesh_face=np.zeros(0, dtype=np.int32),
-        hfield_nrow=hfield_nrow,
-        hfield_ncol=hfield_ncol,
-        hfield_adr=hfield_adr,
-        hfield_size=hfield_size,
-        hfield_data=hfield_data,
+    return project_collision(
+        "Motrix scene",
+        lambda: unisim_projection(
+            "unisim.backend.motrix.ray_scene", "ray_collision_from_motrix_scene"
+        )(scene_model, link_names=_link_names(scene_model)),
     )
 
 

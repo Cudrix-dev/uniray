@@ -288,5 +288,6 @@ def test_factory_declares_mps() -> None:
         assert isinstance(caster, MetalRayCaster)
         assert caster.get_ray_capabilities().torch_devices == ("mps",)
         assert caster.get_ray_capabilities().stream_event_ownership == "caller"
+        assert caster.get_ray_capabilities().supports_rebuild
     finally:
         caster.close()
