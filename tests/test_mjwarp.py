@@ -115,6 +115,9 @@ def test_descriptor_matches_mjbatch_profile() -> None:
     scene, ref_scene = collision.scene, ref.scene
 
     assert scene.num_bodies == ref_scene.num_bodies
+    # A Warp model carries no names: the world keeps the one MuJoCo always
+    # gives it and the unnamed body takes the same alias on both profiles.
+    assert scene.body_names == ref_scene.body_names == ("world", "body_1")
     assert scene.geom_types == ref_scene.geom_types
     assert scene.geom_types == (
         GeomType.PLANE,
@@ -257,7 +260,7 @@ def test_rebuild_caster_from_mjwarp() -> None:
 def test_unknown_geom_code_fails_closed() -> None:
     _, mjw_model = _models(MINI_XML)
     mjw_model.geom_type.fill_(42)  # not a real mjtGeom code
-    with pytest.raises(UnsupportedCapabilityError, match="geom type codes"):
+    with pytest.raises(UnsupportedCapabilityError, match="MuJoCo geom type 42"):
         build_collision_description(mjw_model)
 
 

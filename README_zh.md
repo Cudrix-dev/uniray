@@ -44,7 +44,32 @@ Metal 使用原生 compute kernel 和 Torch MPS 零拷贝存储，在调用方�
 | mujoco-warp | `uniray.backends.mjwarp.build_collision_description`、`create_ray_caster`、`rebuild_caster_from_mjwarp` |
 | MotrixSim | `uniray.backends.motrix.build_collision_description` |
 
-能力细节见 [docs/backends.md](docs/backends.md)。
+每个 builder 校验自己的模型，然后委托给对应引擎的 UniSim 公共投影；uniray 自身不持有任何
+从引擎到契约的转换，因此 builder 返回的正是对应 UniSim 后端所提供的描述符。已有后端时无需
+builder，直接把 caster 绑定到后端的 pose plane，所有引擎用同一段代码：
+
+```python
+import unisim
+from unisim.perception import PerceptionStack
+
+unisim.require_perception_support(
+    backend.get_perception_capabilities(), "body_pose", "ray_collision"
+)
+stack = PerceptionStack(
+    backend,
+    ray_caster=lambda collision: unisim.create_ray_caster(
+        "uniray", num_envs=256, num_rays=512, collision=collision, device="cuda"
+    ),
+    device="cuda",
+)
+backend.step_tensor(ctrl)
+stack.publish()  # 一次 pose-plane 读取；MJWarp 上为别名，MuJoCo 与 Motrix 上为一个 packet
+hits = stack.ray_caster.trace_tensor(origins, directions, 10.0)
+stack.close()
+```
+
+能力细节见 [docs/backends.md](docs/backends.md)，本次 co-design 对本仓库的影响评估见
+[docs/perception-codesign.md](docs/perception-codesign.md)。
 
 ## 安装
 
@@ -146,6 +171,7 @@ rebuild_caster_from_model(caster, model)
 - [原生 Metal 架构、HIP 预留与 CUDA 评估](docs/native-backends.md)
 - [后端与能力审计](docs/backends.md)
 - [一致性与已知语义](docs/conformance.md)
+- [UniSim 感知 co-design 的影响评估（#632）](docs/perception-codesign.md)
 - [与 mujoco-warp 的基准对比](docs/benchmark-mjwarp.md)
 - [发布流程](docs/release.md)
 
