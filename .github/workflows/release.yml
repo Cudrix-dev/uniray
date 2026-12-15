@@ -80,7 +80,7 @@ jobs:
           ]
           expected = [
               "Requires-Dist: numpy",
-              "Requires-Dist: unisim-core>=2.10.0",
+              "Requires-Dist: unisim-core~=2.11.0",
           ]
           assert requires == expected, (requires, expected)
           EOF
