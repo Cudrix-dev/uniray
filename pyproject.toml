@@ -7,13 +7,13 @@ module-name = "uniray"
 
 [project]
 name = "uniray"
-version = "0.2.1"
+version = "0.3.0"
 description = "Metal, OptiX, and Warp accelerated ray caster plugin for the UniSim ray-query contract"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "UniSim Authors" }]
 requires-python = ">=3.11,<3.14"
-dependencies = ["numpy", "unisim-core>=2.10.0"]
+dependencies = ["numpy", "unisim-core~=2.11.0"]
 keywords = ["physics", "simulation", "robotics", "ray-casting", "lidar"]
 classifiers = [
     "Development Status :: 3 - Alpha",

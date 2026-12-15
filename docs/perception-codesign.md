@@ -89,14 +89,14 @@ serves, which differs from the old private build in six ways:
 
 ## Dependency and ordering
 
-- The builders need a `unisim-core` that carries the projections. In this
-  repository that is the `third_party/unisim` submodule; the pull request of
-  this assessment pins it to the UniSim co-design branch and must be re-pinned
-  to the merged `main` commit before it merges, after the UniSim pull request.
-- `pyproject.toml` keeps `unisim-core>=2.10.0`. The runtime floor is raised
-  with the UniSim release that publishes the co-design, in the same release
-  change that bumps this package; until then a `unisim-core` without the
-  projections fails with a diagnostic that names the upgrade.
+- The builders need a `unisim-core` that carries the projections, published
+  as UniSim 2.11.0. In this repository that is the `third_party/unisim`
+  submodule, pinned to the UniSim 2.11.0 release commit.
+- `pyproject.toml` requires `unisim-core~=2.11.0`. The runtime floor was
+  raised with the UniSim release that publishes the co-design, in the same
+  release change that bumps this package (0.3.0); a source checkout that
+  resolves an older `unisim-core` still fails with a diagnostic that names
+  the upgrade.
 - The MuJoCo engine slice of the conformance suite needs the `mjbatch`
   runtime of the MuJoCo backend (the `mujoco` extra of `unisim-core`); without
   it, and without `mujoco_warp` or `motrixsim`, the slice skips.

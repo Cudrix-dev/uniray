@@ -1,11 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-15
 
 - Added an opt-in NVIDIA OptiX backend with hardware triangle GAS traversal, analytic intersection programs, per-environment TLAS refit, dynamic geometry, static filters, rich Torch outputs, and caller-stream execution.
 - Added a Python/Torch-ABI-independent prebuilt OptiX manylinux wheel, source/JIT fallback, manifest diagnostics, and `uniray compile` / `smoke-test` backend selection.
 - Added OptiX/Warp parity tests and a reproducible uniray/mujoco-warp OptiX correctness and throughput benchmark.
-
 - Implemented the UniRay half of the UniSim perception co-design (unilabsim/unisim#632); see [docs/perception-codesign.md](docs/perception-codesign.md) for the impact assessment. Requires a `unisim-core` that carries the public projections.
 - Added `uniray.UNISIM_PERCEPTION_CONTRACT_VERSION` (`1`), the perception contract version the package is built against; the UniSim plugin factory refuses a plugin built against another version.
 - Added `tests/test_perception_conformance.py`: UniSim's frozen reference consumer and contract vectors (`assert_perception_stack_conformance`) run with the real UniRay caster over the reference producer on CPU, MuJoCo (`HOST_BRIDGE` packet published to CUDA), MJWarp (`DEVICE_RESIDENT` aliased pose view), and Motrix, covering body order, quaternions, static and dynamic rows, selected rows, reset, rebuild, device, and close.
@@ -14,6 +13,8 @@
 - **Changed (descriptor contents):** only collision geoms are projected (a geom with `contype == conaffinity == 0`, or one Motrix marks visual-only, is no longer raycast); bodies carry their public names (`world`, a named body's own name, `body_<i>` for an unnamed body, `body_<i + 1>` for Motrix link `i`) instead of `body_<i>` everywhere; `geom_names`, `geom_tags`, and `body_parent_ids` are filled; asset IDs are `mujoco:mesh:<name>` / `mujoco:hfield:<name>` (the index for a nameless Warp model) and `motrix:hfield:<name>` instead of `mesh:<i>`. Read `collision.scene.body_names` for the pose order; the caster's hit distances are unchanged.
 - **Changed (plane size):** the MuJoCo builders carry a plane's size as the model spells it instead of zeroing it. The contract plane is infinite and the caster ignores the size.
 - **Changed (Motrix):** a heightfield is projected as the double-sided top surface the engine's ray test reads, without the skirt walls the old build added, so a side ray below the surface misses as it does in the engine (measured against `raycast_closest` on 165 rays from above, below, and every side). A finite `Shape.Plane` is served as the infinite plane, which is how the engine raycasts it, instead of failing closed. A scene without a body is a world-only axis.
+- Raised the runtime dependency from `unisim-core>=2.10.0` to `unisim-core~=2.11.0`, the release that publishes the public projections and the perception co-design contract this package is built against. The `third_party/unisim` submodule is pinned to the UniSim 2.11.0 release commit, and the release workflow's wheel metadata check expects the new specifier.
+
 ## 0.2.1 - 2026-12-14
 
 - Added a native Apple Metal backend selected by `device="mps"` or `backend="metal"`, with zero-copy Torch MPS tensors, analytic primitives, two-level static mesh BVHs, parallel device refit, dynamic geometry, filters, rich outputs, and cold-path rebuild.
