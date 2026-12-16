@@ -227,9 +227,7 @@ static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
                                       float min_distance, float max_distance,
                                       const Vec3* points, const int* triangles,
                                       const Vec3* lowers, const Vec3* uppers,
-                                      const NodeLinks* links) {
-  int stack[kMaxBvhDepth];
-  uint stack_size = 0;
+                                      const NodeLinks* links, const int* skip) {
   int node = int(root);
   Hit best = {max_distance, vec3(0.0f)};
   while (node >= 0) {
@@ -246,13 +244,11 @@ static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
             candidate.distance < best.distance)
           best = candidate;
       } else {
-        if (current.right >= 0 && stack_size < kMaxBvhDepth)
-          stack[stack_size++] = current.right;
         node = current.left;
         continue;
       }
     }
-    node = stack_size > 0 ? stack[--stack_size] : -1;
+    node = skip[node];
   }
   // A miss must not inherit the caller's closest distance. Otherwise the
   // top-level tie-breaker can replace the real hit geom with this non-hit geom.
@@ -289,7 +285,7 @@ extern "C" __global__ void trace_rays(
     const NodeLinks* top_links, const Vec3* top_lowers, const Vec3* top_uppers,
     const int* mesh_roots, const Vec3* mesh_points, const int* mesh_triangles,
     const Vec3* mesh_lowers, const Vec3* mesh_uppers,
-    const NodeLinks* mesh_links,
+    const NodeLinks* mesh_links, const int* skip, const int* mesh_skip,
     float* distances, uchar* hits, int* hit_geoms, Vec3* hit_points,
     Vec3* normals, int* body_ids, uint count) {
   uint output = blockIdx.x * blockDim.x + threadIdx.x;
@@ -304,8 +300,6 @@ extern "C" __global__ void trace_rays(
   float best = params.max_distance;
   int best_geom = -1;
   Vec3 best_normal = vec3(0.0f);
-  int stack[kMaxBvhDepth];
-  uint stack_size = 0;
   int node = params.num_nodes ? 0 : -1;
   while (node >= 0) {
     uint bounds_index = uint(env_id) * params.num_nodes + uint(node);
@@ -331,7 +325,7 @@ extern "C" __global__ void trace_rays(
                   mesh_hit(uint(mesh_roots[mesh_id]), local_origin,
                            local_direction, params.min_distance,
                            params.max_distance, mesh_points, mesh_triangles,
-                           mesh_lowers, mesh_uppers, mesh_links);
+                           mesh_lowers, mesh_uppers, mesh_links, mesh_skip);
               candidate = hit.distance;
               normal = transform(rotation, hit.normal);
               if (dot(normal, direction) > 0.0f) normal = -normal;
@@ -355,13 +349,11 @@ extern "C" __global__ void trace_rays(
           }
         }
       } else {
-        if (current.right >= 0 && stack_size < kMaxBvhDepth)
-          stack[stack_size++] = current.right;
         node = current.left;
         continue;
       }
     }
-    node = stack_size > 0 ? stack[--stack_size] : -1;
+    node = skip[node];
   }
   bool hit = best_geom >= 0;
   int body_id = hit ? geom_body_ids[best_geom] : -1;

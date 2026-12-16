@@ -25,6 +25,17 @@ class _TraceParams(ct.Structure):
     ]
 
 
+def _escape_links(links):
+    """Next node after skipping each subtree, for stackless depth-first traversal."""
+    skip = np.full(len(links), -1, dtype=np.int32)
+    # Preorder guarantees the parent's escape is known before either child.
+    for node, (left, right) in enumerate(links[:, :2]):
+        if left >= 0:
+            skip[left] = right
+            skip[right] = skip[node]
+    return skip
+
+
 class HipContext:
     def __init__(self, envs, rays, index):
         self.module = Module(index)
@@ -57,6 +68,8 @@ class HipContext:
             )
         )
         self.links = self._upload(top.links)
+        self.top_skip = self._upload(_escape_links(top.links))
+        self.mesh_skip = self._upload(_escape_links(mesh.links))
         self.leaves = self._upload(top.leaf_nodes)
         self.lower = self._empty(self.envs, self.nodes, 3)
         self.upper = self._empty(self.envs, self.nodes, 3)
@@ -212,6 +225,8 @@ class HipContext:
             self.lower,
             self.upper,
             *self.mesh,
+            self.top_skip,
+            self.mesh_skip,
             distance,
             hit,
             geoms,

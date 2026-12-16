@@ -34,7 +34,7 @@ lifecycle: `materialize` → `bind_pose_layout` / `update_pose_tensor` →
 | Native Metal | `device="mps"` or `backend="metal"` | Apple silicon; analytic geoms, two-level mesh BVH, dynamic refit, rich outputs |
 | NVIDIA OptiX | `backend="optix"` | CUDA; hardware mesh traversal, analytic geoms, per-environment TLAS refit, rich outputs |
 | NVIDIA Warp | `backend="warp"` / default | CUDA and CPU reference path |
-| HIP | `backend="hip"` | Linux ROCm PyTorch, HIPRTC, two-level BVH and parallel refit |
+| HIP | `backend="hip"` | Linux ROCm PyTorch, HIPRTC, stackless two-level BVH and parallel refit |
 
 On AMD Linux, install a ROCm build of PyTorch first, then install
 `uniray[hip]`. Select `backend="hip", device="cuda:0"` explicitly. Verify with

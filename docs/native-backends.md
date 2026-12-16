@@ -180,7 +180,8 @@ control, while `--skip-mjwarp` measures uniray alone.
 ## HIP on ROCm
 
 The [HIP backend](hip.md) uses the same flat BVH topology and geometry header as
-Metal. Both levels use a bounded per-thread traversal stack. PyTorch owns device storage. HIPRTC builds code for the
+Metal. Precomputed subtree exits allow both levels to be traversed without a
+per-thread stack. PyTorch owns device storage. HIPRTC builds code for the
 selected GPU and HIP launches use the caller's current PyTorch stream.
 OptiX and HIP share the tensor lifecycle in `backends/_gpu.py`.
 

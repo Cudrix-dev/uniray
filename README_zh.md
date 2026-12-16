@@ -30,7 +30,7 @@
 | 原生 Metal | `device="mps"` 或 `backend="metal"` | Apple 芯片；解析图元、两层 mesh BVH、动态 refit、完整输出 |
 | NVIDIA OptiX | `backend="optix"` | CUDA；硬件 mesh 遍历、解析图元、逐环境 TLAS refit、完整输出 |
 | NVIDIA Warp | `backend="warp"` / 默认 | CUDA 和 CPU 参考路径 |
-| HIP | `backend="hip"` | Linux ROCm PyTorch，HIPRTC 编译、双层 BVH、并行 refit |
+| HIP | `backend="hip"` | Linux ROCm PyTorch，HIPRTC 编译、双层无栈 BVH、并行 refit |
 
 AMD Linux 用户需先安装支持目标显卡的 ROCm 版 PyTorch，再安装 `uniray[hip]`。
 显式传入 `backend="hip", device="cuda:0"`，通过 `uniray smoke-test --backend hip`
