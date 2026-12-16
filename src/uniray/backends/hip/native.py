@@ -45,7 +45,18 @@ def _mesh_nodes(mesh):
     nodes.view(np.int32)[:, 3] = -1
     nodes.view(np.int32)[leaves, 3] = np.arange(leaves.sum(), dtype=np.int32)
     nodes.view(np.int32)[:, 7] = _escape_links(mesh.links)
-    return nodes
+    levels = np.zeros(len(nodes), dtype=np.int32)
+    for node, parent in enumerate(mesh.links[:, 2]):
+        if parent >= 0:
+            levels[node] = levels[parent] + 1
+    keep = leaves | (levels % 2 == 0)
+    # Removing a binary level exposes up to four children per retained parent.
+    # Map each exit to the first retained node at or after its old target.
+    offsets = np.cumsum(keep, dtype=np.int32) - keep
+    targets = nodes.view(np.int32)[:, 7]
+    valid = targets >= 0
+    targets[valid] = offsets[targets[valid]]
+    return offsets[mesh.roots], nodes[keep]
 
 
 def _mesh_triangles(mesh):
@@ -79,10 +90,11 @@ class HipContext:
         )
         self.centers = self._upload(mesh.centers)
         self.extents = self._upload(mesh.sizes)
+        roots, nodes = _mesh_nodes(mesh)
         self.mesh = tuple(
             map(
                 self._upload,
-                (mesh.roots, _mesh_triangles(mesh), _mesh_nodes(mesh)),
+                (roots, _mesh_triangles(mesh), nodes),
             )
         )
         self.links = self._upload(top.links)

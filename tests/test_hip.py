@@ -119,3 +119,28 @@ def test_shared_mesh_wave_matches_independent_rays(rows):
         torch.testing.assert_close(actual, expected)
     finally:
         caster.close()
+
+
+def test_mesh_roots_and_exits_stay_within_each_asset() -> None:
+    from benchmarks.bench_metal import _uv_sphere
+
+    from uniray.backends.hip.native import _mesh_nodes, _mesh_triangles
+    from uniray.bvh import build_mesh_data
+
+    mesh = build_mesh_data((_uv_sphere(5, 8), _uv_sphere(7, 12)), sah=True)
+    roots, nodes = _mesh_nodes(mesh)
+    links = nodes.view(np.int32)
+    assert len(nodes) < len(mesh.links)
+    visited = []
+    for root, end in zip(roots, [roots[1], len(nodes)], strict=True):
+        node = root
+        while node >= 0:
+            assert root <= node < end
+            triangle, escape = links[node, [3, 7]]
+            assert escape == -1 or node < escape < end
+            if triangle >= 0:
+                visited.append(triangle)
+                node = escape
+            else:
+                node += 1
+    assert visited == list(range(len(_mesh_triangles(mesh))))

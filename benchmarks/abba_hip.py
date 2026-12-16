@@ -10,7 +10,13 @@ from pathlib import Path
 import numpy as np
 import torch
 from benchmarks.bench_metal import _mesh_collision, _primitive_collision, _rays
-from unisim.perception.ray_query import PoseTensorView, RayTraceOutputs
+from unisim.perception.ray_query import (
+    MeshDescription,
+    PoseTensorView,
+    RayCollisionDescription,
+    RaySceneDescription,
+    RayTraceOutputs,
+)
 
 
 def load_tree(path, name):
@@ -22,9 +28,35 @@ def load_tree(path, name):
     return package
 
 
+def terrain():
+    """A non-flat 64 x 64 grid, two triangles per cell."""
+    coord = np.linspace(-4, 4, 65)
+    x, y = np.meshgrid(coord, coord)
+    z = 0.25 * np.sin(4 * x) * np.cos(2 * y)
+    points = np.stack([x, y, z], axis=-1).reshape(-1, 3).astype(np.float32)
+    cells = np.arange(x.size, dtype=np.int32).reshape(x.shape)[:-1, :-1].reshape(-1, 1)
+    faces = cells + np.array([0, 1, 66, 0, 66, 65], dtype=np.int32)
+    scene = RaySceneDescription(
+        num_bodies=1,
+        body_names=("world",),
+        geom_types=("mesh",),
+        geom_sizes=np.zeros((1, 3)),
+        geom_local_pos=np.zeros((1, 3)),
+        geom_local_quat=np.array([[1.0, 0.0, 0.0, 0.0]]),
+        geom_body_ids=np.array([0], dtype=np.intp),
+    )
+    return RayCollisionDescription(
+        scene=scene,
+        meshes=(MeshDescription("grid", points, faces.reshape(-1)),),
+        geom_mesh_ids=np.array([0], dtype=np.intp),
+    )
+
+
 def compare(packages, scene, args):
     mesh = not scene.startswith("primitive")
     collision = _mesh_collision() if mesh else _primitive_collision()
+    if scene.startswith("terrain"):
+        collision = terrain()
     n, r = args.envs, args.rays
     origins, directions = _rays(r, "cuda:0")
     if scene in ("grid", "primitive-grid"):
@@ -33,7 +65,7 @@ def compare(packages, scene, args):
         xy = np.stack([index % side, index // side], axis=1) * (3.6 / side) - 1.8
         origins = torch.tensor(np.c_[xy, np.full(r, 3)], dtype=torch.float32, device="cuda")
         directions = torch.tensor([[0.0, 0.0, -1.0]] * r, device="cuda")
-    if scene == "independent":
+    if scene in ("independent", "terrain-independent"):
         rng = np.random.default_rng(113)
         xyz = origins.cpu().numpy() + rng.uniform(-0.2, 0.2, (n, r, 3))
         origins = torch.tensor(xyz, dtype=torch.float32, device="cuda")
