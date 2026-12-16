@@ -40,6 +40,10 @@ CLI 的 compile 命令验证编译和加载，不会为其他进程预热缓存�
 
 ## Radeon 890M 实测
 
+最新结果见 [HIP 内核分析、逐项优化与 ABBA 对照](hip-profile.md)。
+
+### 优化前的基线（605dee8）
+
 AMD Ryzen AI 9 HX PRO 370，Radeon 890M 核显，Linux x86_64，Python 3.12，
 PyTorch 2.9.1+rocm6.3，HIP 6.3，UniSim Core 2.11.1。
 HIPRTC 目标为原生 `gfx1150`，未设置 `HSA_OVERRIDE_GFX_VERSION`。
