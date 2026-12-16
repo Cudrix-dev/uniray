@@ -92,29 +92,6 @@ extern "C" __global__ void write_geometry(
   mesh_ids[index] = source_mesh_ids[index];
 }
 
-extern "C" __global__ void compute_geom_poses_full(
-    const int* geom_body_ids, const Vec3* local_pos, const float* local_quat,
-    const Vec3* body_pos, const float* body_quat, Vec3* geom_pos,
-    Mat3* geom_mat, uint num_geoms, uint num_bodies, uint count) {
-  uint index = blockIdx.x * blockDim.x + threadIdx.x;
-  if (index >= count) return;
-  uint env_id = index / num_geoms;
-  uint geom_id = index - env_id * num_geoms;
-  uint body_id = geom_body_ids[geom_id];
-  uint body_index = env_id * num_bodies + body_id;
-  float w = body_quat[body_index * 4 + 0];
-  float x = body_quat[body_index * 4 + 1];
-  float y = body_quat[body_index * 4 + 2];
-  float z = body_quat[body_index * 4 + 3];
-  Mat3 body_rotation = quaternion_matrix(w, x, y, z);
-  Mat3 local_rotation =
-      quaternion_matrix(local_quat[index * 4 + 0], local_quat[index * 4 + 1],
-                        local_quat[index * 4 + 2], local_quat[index * 4 + 3]);
-  geom_pos[index] =
-      body_pos[body_index] + transform(body_rotation, local_pos[index]);
-  geom_mat[index] = multiply(body_rotation, local_rotation);
-}
-
 template <typename LowerPointer, typename UpperPointer>
 static __device__ inline void oriented_bounds(Vec3 center, Vec3 half_size,
                                               Mat3 rotation, LowerPointer lower,
@@ -184,13 +161,29 @@ static __device__ inline void geom_bounds(
 extern "C" __global__ void refit_bvh(
     const int* types, const Vec3* sizes, const int* mesh_ids,
     const Vec3* mesh_centers, const Vec3* mesh_sizes, const uchar* enabled,
-    const Vec3* geom_pos, const Mat3* geom_mat, const NodeLinks* links,
+    Vec3* geom_pos, Mat3* geom_mat, const NodeLinks* links,
     const int* leaf_nodes, Vec3* lowers, Vec3* uppers, uint* arrivals,
+    const int* geom_body_ids, const Vec3* local_pos, const float* local_quat,
+    const Vec3* body_pos, const float* body_quat, uint num_bodies,
     uint num_geoms, uint num_nodes, uint num_meshes, uint count) {
   uint index = blockIdx.x * blockDim.x + threadIdx.x;
   if (index >= count) return;
   uint env_id = index / num_geoms;
   uint geom_id = index - env_id * num_geoms;
+  uint body_id = geom_body_ids[geom_id];
+  uint body_index = env_id * num_bodies + body_id;
+  float w = body_quat[body_index * 4 + 0];
+  float x = body_quat[body_index * 4 + 1];
+  float y = body_quat[body_index * 4 + 2];
+  float z = body_quat[body_index * 4 + 3];
+  Mat3 body_rotation = quaternion_matrix(w, x, y, z);
+  Mat3 local_rotation =
+      quaternion_matrix(local_quat[index * 4 + 0], local_quat[index * 4 + 1],
+                        local_quat[index * 4 + 2], local_quat[index * 4 + 3]);
+  geom_pos[index] =
+      body_pos[body_index] + transform(body_rotation, local_pos[index]);
+  geom_mat[index] = multiply(body_rotation, local_rotation);
+
   uint node = leaf_nodes[geom_id];
   uint bounds_index = env_id * num_nodes + node;
   geom_bounds(index, geom_id, types, sizes, mesh_ids, mesh_centers, mesh_sizes,

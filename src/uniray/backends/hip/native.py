@@ -121,19 +121,6 @@ class HipContext:
         count = self.envs * self.geoms
         if not count:
             return
-        self.module.launch(
-            "compute_geom_poses_full",
-            count,
-            self.body_ids,
-            self.local_pos,
-            self.local_quat,
-            self.body_pos,
-            self.body_quat,
-            self.pos,
-            self.mat,
-            self.geoms,
-            self.bodies,
-        )
         self.module.clear(self.arrivals)
         self.module.launch(
             "refit_bvh",
@@ -151,6 +138,12 @@ class HipContext:
             self.lower,
             self.upper,
             self.arrivals,
+            self.body_ids,
+            self.local_pos,
+            self.local_quat,
+            self.body_pos,
+            self.body_quat,
+            self.bodies,
             self.geoms,
             self.nodes,
             self.meshes,
