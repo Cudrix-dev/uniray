@@ -30,18 +30,21 @@ def _check(status: int, operation: str) -> None:
 @lru_cache(maxsize=None)
 def compile_code(arch: str) -> bytes:
     rtc = _library("hiprtc")
-    header = (_ROOT / "include/uniray/geometry.h").read_bytes()
+    headers = {
+        b"runtime.h": (_ROOT / "hip/runtime.h").read_bytes(),
+        b"uniray/geometry.h": (_ROOT / "include/uniray/geometry.h").read_bytes(),
+    }
     source = (_ROOT / "hip/kernels.hip").read_bytes()
     program = ct.c_void_p()
-    strings = ct.c_char_p * 1
+    strings = ct.c_char_p * len(headers)
     _check(
         rtc.hiprtcCreateProgram(
             ct.byref(program),
             source,
             b"kernels.hip",
-            1,
-            strings(header),
-            strings(b"uniray/geometry.h"),
+            len(headers),
+            strings(*headers.values()),
+            strings(*headers),
         ),
         "hiprtcCreateProgram",
     )

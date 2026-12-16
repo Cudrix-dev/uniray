@@ -1,32 +1,6 @@
-// HIPRTC compiles this translation unit with uniray/geometry.h.
-#include "uniray/geometry.h"
+#include "runtime.h"
+
 using namespace uniray;
-using uchar = unsigned char;
-using uint = unsigned int;
-using Stride = unsigned long long;
-
-static_assert(sizeof(Vec3) == 12 && sizeof(Mat3) == 36 &&
-                  sizeof(NodeLinks) == 16,
-              "Tensor layout mismatch");
-
-struct TensorLayout3 {
-  Stride stride0;
-  Stride stride1;
-  // The innermost stride is validated as one by the public caster.
-};
-
-struct TraceParams {
-  float min_distance;
-  float max_distance;
-  uint num_rays;
-  uint num_geoms;
-  uint num_nodes;
-  uint num_meshes;
-  uint shared_rays;
-  uint write_hit_point;
-  uint write_normal;
-  uint write_body_id;
-};
 
 static __device__ inline Vec3 load_vec3(const float* values, Stride offset) {
   return vec3(values[offset], values[offset + 1], values[offset + 2]);
@@ -229,14 +203,6 @@ static __device__ inline bool mesh_bounds(Vec3 o, Vec3 d, Vec3 inv, Vec3 lo,
                       fminf(limit, fmaxf(a.z, b.z)));
   return enter <= leave;
 }
-
-struct alignas(16) MeshNode {
-  Vec3 lower;
-  int primitive;
-  Vec3 upper;
-  int escape;
-};
-static_assert(sizeof(MeshNode) == 32, "MeshNode layout mismatch");
 
 static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
                                       float min_distance, float max_distance,
