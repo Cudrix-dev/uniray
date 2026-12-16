@@ -22,6 +22,7 @@ class _TraceParams(ct.Structure):
         ("points", ct.c_uint),
         ("normals", ct.c_uint),
         ("bodies", ct.c_uint),
+        ("linear", ct.c_uint),
     ]
 
 
@@ -85,6 +86,9 @@ class HipContext:
         self.nodes = len(top.links)
         self.meshes = len(mesh.roots)
         self.bodies = bodies
+        # An infinite plane prevents pruning at the root. Keep sparse, bounded
+        # scenes on the BVH path even for small geometry counts.
+        self.linear = not self.meshes and self.geoms <= 6 and bool(np.any(types == 0))
         self.types, self.sizes, self.mesh_ids, self.body_ids, self.local_pos, self.local_quat = map(
             self._upload, (types, sizes, mesh_ids, body_ids, local_pos, local_quat)
         )
@@ -227,6 +231,7 @@ class HipContext:
             write_points,
             write_normals,
             write_bodies,
+            self.linear,
         )
         self.module.launch(
             "trace_rays",

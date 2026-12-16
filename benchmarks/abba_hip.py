@@ -55,6 +55,18 @@ def terrain():
 def compare(packages, scene, args):
     mesh = not scene.startswith("primitive")
     collision = _mesh_collision() if mesh else _primitive_collision()
+    if scene == "primitive-sparse":
+        collision = RayCollisionDescription(
+            scene=RaySceneDescription(
+                num_bodies=1,
+                body_names=("world",),
+                geom_types=("capsule",) * 8,
+                geom_sizes=np.tile([0.1, 0.3, 0.0], (8, 1)),
+                geom_local_pos=np.arange(24).reshape(8, 3).astype(np.float64),
+                geom_local_quat=np.tile([1.0, 0.0, 0.0, 0.0], (8, 1)),
+                geom_body_ids=np.zeros(8, dtype=np.intp),
+            )
+        )
     if scene.startswith("terrain"):
         collision = terrain()
     n, r = args.envs, args.rays

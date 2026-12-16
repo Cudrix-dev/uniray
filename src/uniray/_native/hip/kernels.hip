@@ -26,6 +26,7 @@ struct TraceParams {
   uint write_hit_point;
   uint write_normal;
   uint write_body_id;
+  uint linear;
 };
 
 static __device__ inline Vec3 load_vec3(const float* values, Stride offset) {
@@ -325,13 +326,14 @@ extern "C" __global__ void trace_rays(
   float best = params.max_distance;
   int best_geom = -1;
   Vec3 best_normal = vec3(0.0f);
+  bool linear = params.linear;
   int node = params.num_nodes ? 0 : -1;
   while (node >= 0) {
     uint bounds_index = uint(env_id) * params.num_nodes + uint(node);
     float enter = 0.0f;
-    if (ray_aabb(origin, direction, top_lowers[bounds_index],
-                 top_uppers[bounds_index], best, &enter)) {
-      NodeLinks current = top_links[node];
+    if (linear || ray_aabb(origin, direction, top_lowers[bounds_index],
+                           top_uppers[bounds_index], best, &enter)) {
+      NodeLinks current = linear ? NodeLinks{-1, -1, -1, node} : top_links[node];
       if (current.primitive >= 0) {
         uint geom_id = uint(current.primitive);
         uint flat_index = uint(env_id) * params.num_geoms + geom_id;
@@ -378,7 +380,8 @@ extern "C" __global__ void trace_rays(
         continue;
       }
     }
-    node = skip[node];
+    node = linear ? (uint(node + 1) < params.num_geoms ? node + 1 : -1)
+                  : skip[node];
   }
   bool hit = best_geom >= 0;
   int body_id = hit ? geom_body_ids[best_geom] : -1;
