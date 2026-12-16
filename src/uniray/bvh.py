@@ -1,7 +1,7 @@
 """Backend-neutral, cold-path BVH construction.
 
-The same flat node layout is consumed by Metal and is intended for native CUDA
-and HIP. Only topology is built on the host; per-environment top-level bounds
+The same flat node layout is consumed by Metal and HIP.
+Only topology is built on the host; per-environment top-level bounds
 are refit on device after every pose/geometry update.
 """
 

@@ -17,6 +17,21 @@ def _print_json(value: Any) -> None:
     print(json.dumps(value, indent=2, sort_keys=True, default=str))
 
 
+def _hip_info() -> dict[str, Any]:
+    try:
+        import torch
+    except ImportError:
+        return {"available": False, "rocm": None}
+    available = bool(torch.version.hip and torch.cuda.is_available())
+    return {
+        "available": available,
+        "rocm": torch.version.hip,
+        "devices": [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
+        if available
+        else [],
+    }
+
+
 def _info() -> int:
     from uniray.backends.metal.native import native_diagnostics as metal_diagnostics
     from uniray.backends.optix.native import native_diagnostics as optix_diagnostics
@@ -25,6 +40,7 @@ def _info() -> int:
         {
             "uniray_version": uniray.__version__,
             "metal": metal_diagnostics(),
+            "hip": _hip_info(),
             "optix": optix_diagnostics(),
         }
     )
@@ -32,6 +48,11 @@ def _info() -> int:
 
 
 def _compile(*, backend: str, force_jit: bool, rebuild: bool) -> int:
+    if backend == "hip":
+        caster = uniray.create_ray_caster(backend="hip")
+        caster.close()
+        _print_json({"status": "ready", "backend": backend})
+        return 0
     if backend == "optix":
         from uniray.backends.optix.native import _LOAD_INFO, _load_native
 
@@ -55,8 +76,8 @@ def _compile(*, backend: str, force_jit: bool, rebuild: bool) -> int:
 
 
 def _smoke_test(*, backend: str) -> int:
-    if backend == "optix":
-        return _smoke_optix()
+    if backend in ("hip", "optix"):
+        return _smoke_gpu(backend)
     import numpy as np
     import torch
     from unisim import PoseTensorView, RayCollisionDescription, RaySceneDescription
@@ -99,13 +120,16 @@ def _smoke_test(*, backend: str) -> int:
     return 0
 
 
-def _smoke_optix() -> int:
+def _smoke_gpu(backend: str) -> int:
     import numpy as np
     import torch
     from unisim import PoseTensorView, RayCollisionDescription, RaySceneDescription
 
-    from uniray.backends.optix import OptixRayCaster
-    from uniray.backends.optix.native import _LOAD_INFO
+    info = {}
+    if backend == "optix":
+        from uniray.backends.optix.native import _LOAD_INFO
+
+        info = _LOAD_INFO
 
     scene = RaySceneDescription(
         num_bodies=1,
@@ -117,14 +141,16 @@ def _smoke_optix() -> int:
         body_names=("world",),
     )
     collision = RayCollisionDescription(scene=scene)
-    caster = OptixRayCaster(num_envs=1, num_rays=1, collision=collision, device="cuda:0")
+    caster = uniray.create_ray_caster(
+        backend=backend, num_envs=1, num_rays=1, collision=collision, device="cuda:0"
+    )
     try:
         caster.materialize(scene)
         caster.bind_pose_layout(scene.body_names)
         caster.update_pose_tensor(
             PoseTensorView(
                 scene.body_names,
-                torch.zeros((1, 1, 3), dtype=torch.float32, device="cuda"),
+                torch.tensor([[[0.0, 0.0, 0.0]]], dtype=torch.float32, device="cuda"),
                 torch.tensor([[[1.0, 0.0, 0.0, 0.0]]], dtype=torch.float32, device="cuda"),
             )
         )
@@ -135,10 +161,10 @@ def _smoke_optix() -> int:
         )
         torch.cuda.synchronize()
         if not result.hit.item() or abs(float(result.distance.item()) - 2.0) > 1.0e-5:
-            raise RuntimeError("OptiX smoke test returned an incorrect plane intersection")
+            raise RuntimeError(f"{backend} smoke test returned an incorrect plane intersection")
     finally:
         caster.close()
-    _print_json({"status": "passed", "backend": "optix", **_LOAD_INFO})
+    _print_json({"status": "passed", "backend": backend, **info})
     return 0
 
 
@@ -148,7 +174,10 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser("info", help="show backend and installation diagnostics")
     compile_parser = subparsers.add_parser("compile", help="load or build a native backend")
     compile_parser.add_argument(
-        "--backend", choices=("metal", "optix"), default="metal", help="native backend to load"
+        "--backend",
+        choices=("metal", "optix", "hip"),
+        default="metal",
+        help="native backend to load",
     )
     compile_parser.add_argument("--jit", action="store_true", help="ignore a packaged extension")
     compile_parser.add_argument(
@@ -158,7 +187,7 @@ def _parser() -> argparse.ArgumentParser:
         "smoke-test", help="run a real native ray-tracing smoke test"
     )
     smoke_parser.add_argument(
-        "--backend", choices=("metal", "optix"), default="metal", help="backend to exercise"
+        "--backend", choices=("metal", "optix", "hip"), default="metal", help="backend to exercise"
     )
     return parser
 

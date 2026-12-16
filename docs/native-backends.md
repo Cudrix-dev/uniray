@@ -177,12 +177,12 @@ fall back. Its `warp-optix` 0.3/OptiX 9.1 path requires Python 3.12 and an R590
 or newer driver. `--mjwarp-backend warp` provides the equivalent Warp-BVH
 control, while `--skip-mjwarp` measures uniray alone.
 
-## HIP extension point
+## HIP on ROCm
 
-`backend="hip"` is recognized but deliberately raises
-`UnsupportedCapabilityError`. `_native/hip` records the required implementation
-stages. There is no capability declaration or silent fallback until real HIP
-kernels and Torch HIP stream integration pass the same conformance suite.
+The [HIP backend](hip.md) uses the same flat BVH topology and geometry header as
+Metal. Both levels use a bounded per-thread traversal stack. PyTorch owns device storage. HIPRTC builds code for the
+selected GPU and HIP launches use the caller's current PyTorch stream.
+OptiX and HIP share the tensor lifecycle in `backends/_gpu.py`.
 
 ## UniSim capability compatibility
 

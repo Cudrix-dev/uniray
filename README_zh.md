@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-`uniray` 是基于原生 Metal、OptiX 和 Warp、GPU 常驻的光线投射插件，实现
+`uniray` 是基于原生 HIP、Metal、OptiX 和 Warp、GPU 常驻的光线投射插件，实现
 [UniSim](https://github.com/unilabsim/unisim) 的 `RayCaster` 契约
 （`unisim.perception.ray_query`）。它通过
 `unisim.factory.create_ray_caster("uniray", ...)` 惰性构造，只提供 Torch 生命周期：
@@ -30,7 +30,11 @@
 | 原生 Metal | `device="mps"` 或 `backend="metal"` | Apple 芯片；解析图元、两层 mesh BVH、动态 refit、完整输出 |
 | NVIDIA OptiX | `backend="optix"` | CUDA；硬件 mesh 遍历、解析图元、逐环境 TLAS refit、完整输出 |
 | NVIDIA Warp | `backend="warp"` / 默认 | CUDA 和 CPU 参考路径 |
-| HIP | `backend="hip"` | 已预留；实现前明确报不支持 |
+| HIP | `backend="hip"` | Linux ROCm PyTorch，HIPRTC 编译、双层 BVH、并行 refit |
+
+AMD Linux 用户需先安装支持目标显卡的 ROCm 版 PyTorch，再安装 `uniray[hip]`。
+显式传入 `backend="hip", device="cuda:0"`，通过 `uniray smoke-test --backend hip`
+验证。详见 [HIP 使用说明与 Radeon 890M 实测](docs/hip.md)。
 
 Metal 使用原生 compute kernel 和 Torch MPS 零拷贝存储，在调用方当前队列执行。
 支持主机静态建树、设备并行 BVH refit、持久输出、packet stride 位姿、静态过滤和
@@ -168,7 +172,7 @@ rebuild_caster_from_model(caster, model)
 
 ## 文档与示例
 
-- [原生 Metal 架构、HIP 预留与 CUDA 评估](docs/native-backends.md)
+- [原生 Metal 架构、HIP 后端与 CUDA 评估](docs/native-backends.md)
 - [后端与能力审计](docs/backends.md)
 - [一致性与已知语义](docs/conformance.md)
 - [UniSim 感知 co-design 的影响评估（#632）](docs/perception-codesign.md)
