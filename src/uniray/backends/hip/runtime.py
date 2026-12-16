@@ -75,7 +75,7 @@ class Module:
             code = compile_code(arch)
             _check(self.hip.hipModuleLoadData(ct.byref(self.handle), code), "hipModuleLoadData")
 
-    def launch(self, name: str, count: int, *args: Any) -> None:
+    def launch(self, name: str, count: int, *args: Any, block: int = 128) -> None:
         if not count:
             return
         if count > 0xFFFFFFFF:
@@ -102,10 +102,10 @@ class Module:
             _check(
                 self.hip.hipModuleLaunchKernel(
                     self.functions[name],
-                    (count + 127) // 128,
+                    (count + block - 1) // block,
                     1,
                     1,
-                    128,
+                    block,
                     1,
                     1,
                     0,

@@ -12,7 +12,7 @@ records = collections.defaultdict(list)
 original = Module.launch
 
 
-def profile(self, name, count, *args):
+def profile(self, name, count, *args, **kwargs):
     hip = self.hip
     old = hip.hipModuleLaunchKernel
 
@@ -40,7 +40,7 @@ def profile(self, name, count, *args):
 
     hip.hipModuleLaunchKernel = timed
     try:
-        original(self, name, count, *args)
+        original(self, name, count, *args, **kwargs)
     finally:
         hip.hipModuleLaunchKernel = old
 

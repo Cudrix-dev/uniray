@@ -249,6 +249,7 @@ class HipContext:
             points,
             normals,
             bodies,
+            block=32 if shared and self.meshes else 128,
         )
 
     def take_validation_error(self):

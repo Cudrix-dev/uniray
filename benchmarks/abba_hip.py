@@ -23,11 +23,11 @@ def load_tree(path, name):
 
 
 def compare(packages, scene, args):
-    mesh = scene != "primitive"
+    mesh = not scene.startswith("primitive")
     collision = _mesh_collision() if mesh else _primitive_collision()
     n, r = args.envs, args.rays
     origins, directions = _rays(r, "cuda:0")
-    if scene == "grid":
+    if scene in ("grid", "primitive-grid"):
         index = np.arange(r)
         side = int(np.ceil(np.sqrt(r)))
         xy = np.stack([index % side, index // side], axis=1) * (3.6 / side) - 1.8
@@ -44,7 +44,7 @@ def compare(packages, scene, args):
         packet = np.zeros((n, 1, 7), np.float32)
         packet[:, 0, 2] = z
         packet[:, 0, 3] = 1
-        if scene == "varying":
+        if scene in ("varying", "primitive-varying"):
             packet[:, 0, 0] = np.random.default_rng(37).uniform(-1, 1, n)
         data = torch.tensor(packet, device="cuda")
         poses.append(PoseTensorView(names, data[..., :3], data[..., 3:]))
