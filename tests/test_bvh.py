@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from unisim.perception.ray_query import MeshDescription
 
 from uniray.bvh import build_bvh, build_mesh_data, empty_bvh
@@ -21,11 +22,12 @@ def test_empty_and_single_primitive_bvh() -> None:
     np.testing.assert_array_equal(single.leaf_nodes, [0])
 
 
-def test_every_node_bounds_its_subtree_and_parents_are_consistent() -> None:
+@pytest.mark.parametrize("sah", [False, True])
+def test_every_node_bounds_its_subtree_and_parents_are_consistent(sah: bool) -> None:
     rng = np.random.default_rng(19)
     lower = rng.uniform(-5.0, 5.0, size=(65, 3)).astype(np.float32)
     upper = lower + rng.uniform(0.01, 1.0, size=(65, 3)).astype(np.float32)
-    bvh = build_bvh(lower, upper)
+    bvh = build_bvh(lower, upper, sah=sah)
     assert bvh.links.shape[0] == 129
     assert bvh.lower.shape == bvh.links.shape[:1] + (3,)
     for node, (left, right, parent, primitive) in enumerate(bvh.links):
@@ -81,3 +83,11 @@ def test_bvh_rejects_inverted_or_nonfinite_bounds() -> None:
         build_bvh(np.ones((1, 3)), np.zeros((1, 3)))
     with np.testing.assert_raises(ValueError):
         build_bvh(np.full((1, 3), np.nan), np.ones((1, 3)))
+
+
+def test_sah_isolates_outlier_and_handles_identical_centers() -> None:
+    lower = np.zeros((16, 3))
+    lower[-1, 0] = 100
+    tree = build_bvh(lower, lower + 1, sah=True)
+    assert tree.links[tree.links[0, 1], 3] == 15
+    assert tree.depth <= 5

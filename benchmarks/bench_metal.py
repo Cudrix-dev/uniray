@@ -117,7 +117,7 @@ def _mesh_collision() -> RayCollisionDescription:
     )
 
 
-def _rays(count: int) -> tuple[torch.Tensor, torch.Tensor]:
+def _rays(count: int, device: str = "mps") -> tuple[torch.Tensor, torch.Tensor]:
     rng = np.random.default_rng(472)
     origins = np.zeros((count, 3), dtype=np.float32)
     origins[:, 0] = rng.uniform(-4.0, 4.0, count)
@@ -127,7 +127,7 @@ def _rays(count: int) -> tuple[torch.Tensor, torch.Tensor]:
     targets[:, 2] = rng.uniform(0.0, 0.8, count)
     directions = targets - origins
     directions /= np.linalg.norm(directions, axis=1, keepdims=True)
-    return torch.tensor(origins, device="mps"), torch.tensor(directions, device="mps")
+    return torch.tensor(origins, device=device), torch.tensor(directions, device=device)
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:

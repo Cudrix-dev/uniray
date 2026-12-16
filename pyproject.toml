@@ -8,7 +8,7 @@ module-name = "uniray"
 [project]
 name = "uniray"
 version = "0.3.0"
-description = "Metal, OptiX, and Warp accelerated ray caster plugin for the UniSim ray-query contract"
+description = "HIP, Metal, OptiX, and Warp accelerated ray caster plugin for the UniSim ray-query contract"
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{ name = "UniSim Authors" }]
@@ -35,6 +35,8 @@ warp = ["warp-lang>=1.15"]
 metal = ["torch", "ninja"]
 # NVIDIA OptiX runtime. The native core is built on first use with nvcc.
 optix = ["torch"]
+# Install a ROCm build of torch before selecting HIP.
+hip = ["torch"]
 # Cold-path MuJoCo MjModel parsing for the mjbatch descriptor builder.
 mujoco = ["mujoco>=4.1.0"]
 # Cold-path MotrixSim scene parsing for the motrix descriptor builder.

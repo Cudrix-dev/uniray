@@ -2,7 +2,7 @@
 
 The public factory selects native Metal for ``device='mps'`` / ``backend='metal'``
 and NVIDIA Warp otherwise. Optional runtimes are imported only after selection;
-OptiX is available explicitly on CUDA; HIP is a declared, fail-closed extension point.
+OptiX is available explicitly on CUDA; HIP is explicitly selected on ROCm.
 """
 
 from __future__ import annotations
@@ -50,8 +50,7 @@ def create_ray_caster(num_envs: int = 1, num_rays: int = 1, **kwargs: Any) -> Ra
 
     ``backend='auto'`` preserves the existing Warp default and selects Metal
     when an MPS device is explicitly requested. Pass ``device='mps'`` on Apple
-    silicon, or ``backend='metal'`` with no device argument. HIP is reserved
-    and currently raises :class:`UnsupportedCapabilityError` on selection.
+    silicon, or ``backend='metal'`` with no device argument. Use backend='hip' with ROCm PyTorch.
     """
     backend = _resolve_backend(kwargs.pop("backend", "auto"), kwargs.get("device"))
     if backend == "metal":

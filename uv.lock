@@ -1225,6 +1225,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+hip = [
+    { name = "torch" },
+]
 metal = [
     { name = "ninja" },
     { name = "torch" },
@@ -1265,13 +1268,14 @@ requires-dist = [
     { name = "mujoco", marker = "extra == 'mujoco'", specifier = ">=4.1.0" },
     { name = "ninja", marker = "extra == 'metal'" },
     { name = "numpy" },
+    { name = "torch", marker = "extra == 'hip'" },
     { name = "torch", marker = "extra == 'metal'" },
     { name = "torch", marker = "extra == 'optix'" },
     { name = "unisim-core", editable = "third_party/unisim" },
     { name = "viser", marker = "extra == 'viz'" },
     { name = "warp-lang", marker = "extra == 'warp'", specifier = ">=1.15" },
 ]
-provides-extras = ["warp", "metal", "optix", "mujoco", "motrix", "viz"]
+provides-extras = ["warp", "metal", "optix", "hip", "mujoco", "motrix", "viz"]
 
 [package.metadata.requires-dev]
 dev = [

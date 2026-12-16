@@ -1,13 +1,13 @@
-# HIP backend reservation
+# HIP kernels
 
-HIP shares `include/uniray/geometry.h` and the flat `BvhData` / `MeshDeviceData`
-layout with Metal. The intended implementation stages are:
+HIPRTC compiles `kernels.hip` with `runtime.h` and `include/uniray/geometry.h`. Keep the
+`TraceParams` and `TensorLayout3` layouts in sync with `backends/hip/native.py`.
+The last launch argument is the element count, supplied by `Module.launch`.
 
-1. `__global__` pose, geometry, AABB, arrival-counter refit, validation, and trace kernels.
-2. HIP atomic refit with the same parent/child links and fixed traversal stack.
-3. Torch HIP tensor pointers and `hipGetCurrentStream` integration without copies.
-4. Deferred environment-ID validation on an explicit cold-path boundary.
-5. Cross-backend numerical conformance and separately scoped GPU-event benchmarks.
+The cold path builds immutable mesh BVHs and shared scene topology. A leaf
+thread publishes its bounds before incrementing the parent arrival counter.
+The second arriving child merges both bounds and proceeds upward. Traversal
+uses precomputed escape links, including a separate exit for each mesh root.
+All allocation and launch ordering follows the caller's Torch stream.
 
-The Python entry point is deliberately fail-closed. No placeholder class claims
-HIP capabilities and no silent CPU fallback is allowed.
+See [HIP setup](../../../../docs/native-backends.md#amd-hip-backend).

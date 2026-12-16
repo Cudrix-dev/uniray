@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-`uniray` is a Metal-, OptiX-, and Warp-accelerated, GPU-resident ray caster plugin for the
+`uniray` is a HIP-, Metal-, OptiX-, and Warp-accelerated, GPU-resident ray caster plugin for the
 [UniSim](https://github.com/unilabsim/unisim) `RayCaster` contract
 (`unisim.perception.ray_query`). It is constructed lazily through
 `unisim.factory.create_ray_caster("uniray", ...)` and exposes only the Torch
@@ -34,7 +34,7 @@ lifecycle: `materialize` → `bind_pose_layout` / `update_pose_tensor` →
 | Native Metal | `device="mps"` or `backend="metal"` | Apple silicon; analytic geoms, two-level mesh BVH, dynamic refit, rich outputs |
 | NVIDIA OptiX | `backend="optix"` | CUDA; hardware mesh traversal, analytic geoms, per-environment TLAS refit, rich outputs |
 | NVIDIA Warp | `backend="warp"` / default | CUDA and CPU reference path |
-| HIP | `backend="hip"` | Reserved; fails closed until implemented |
+| AMD HIP | `backend="hip"` | Linux ROCm PyTorch, HIPRTC, stackless two-level BVH and parallel refit |
 
 Metal uses native compute kernels and zero-copy Torch MPS storage on the
 caller's current stream. Host-built static topology, device-side parallel BVH
@@ -88,7 +88,12 @@ Requires Python `>=3.11,<3.14`.
 uv pip install uniray                 # Warp backend
 uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS
 uv pip install 'uniray[optix]'        # NVIDIA OptiX + Torch CUDA
+uv pip install 'uniray[hip]'          # AMD HIP + Torch ROCm
 ```
+
+On Linux, install a ROCm build of PyTorch for your AMD GPU before installing
+`uniray[hip]`. Select `backend="hip", device="cuda:0"` and verify the installation
+with `uniray smoke-test --backend hip`.
 
 OptiX is opt-in (`backend="optix"`, `device="cuda:0"`) and currently supports
 Linux. The `manylinux_2_28_x86_64` wheel includes a prebuilt core and PTX shared
@@ -184,7 +189,7 @@ rebuild_caster_from_model(caster, model)
 
 ## Documentation and example
 
-- [Native Metal architecture, HIP reservation, and CUDA evaluation](docs/native-backends.md)
+- [Native Metal architecture, HIP runtime, and CUDA evaluation](docs/native-backends.md)
 - [Backends and capability audit](docs/backends.md)
 - [Conformance and known semantics](docs/conformance.md)
 - [Impact assessment of the UniSim perception co-design (#632)](docs/perception-codesign.md)
