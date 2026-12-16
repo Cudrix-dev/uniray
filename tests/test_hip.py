@@ -93,3 +93,29 @@ def test_invalid_selection_deferred(ids):
     with pytest.raises(ValueError, match="distinct and in range"):
         caster.close()
     caster.close()
+
+
+@requires_hip
+@pytest.mark.parametrize("rows", [31, 32, 64])
+def test_shared_mesh_wave_matches_independent_rays(rows):
+    from benchmarks.bench_metal import _mesh_collision, _rays
+
+    collision = _mesh_collision()
+    caster = uniray.create_ray_caster(65, 37, backend="hip", collision=collision)
+    try:
+        caster.materialize(collision.scene)
+        names = collision.scene.body_names
+        caster.bind_pose_layout(names)
+        packet = np.zeros((65, 1, 7), np.float32)
+        packet[:, 0, 2] = np.linspace(-0.5, 0.5, 65)
+        packet[..., 3] = 1
+        data = torch.tensor(packet, device="cuda")
+        caster.update_pose_tensor(PoseTensorView(names, data[..., :3], data[..., 3:]))
+        ids = torch.tensor(list(range(64, 64 - rows, -1)), device="cuda")
+        rays = _rays(37, "cuda")
+        dense = [torch.tensor(np.tile(t.cpu().numpy(), (rows, 1, 1)), device="cuda") for t in rays]
+        expected = caster.trace_tensor(*dense, 10.0, env_ids=ids).distance.cpu()
+        actual = caster.trace_tensor(*rays, 10.0, env_ids=ids).distance.cpu()
+        torch.testing.assert_close(actual, expected)
+    finally:
+        caster.close()

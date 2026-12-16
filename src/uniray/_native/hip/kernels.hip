@@ -310,6 +310,14 @@ extern "C" __global__ void trace_rays(
   if (output >= count) return;
   uint row = output / params.num_rays;
   uint ray = output % params.num_rays;
+  // A full wave follows the same shared ray across adjacent environments.
+  // Leave partial batches in row-major order.
+  if (params.shared_rays && (count / params.num_rays) % 32 == 0 && params.num_meshes) {
+    uint group = output / 32;
+    row = (group / params.num_rays) * 32 + output % 32;
+    ray = group % params.num_rays;
+    output = row * params.num_rays + ray;
+  }
   int env_id = env_map[row];
   Vec3 origin =
       ray_value(origins, row, ray, params.num_rays, params.shared_rays != 0);
