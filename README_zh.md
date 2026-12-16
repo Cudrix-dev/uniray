@@ -30,11 +30,7 @@
 | 原生 Metal | `device="mps"` 或 `backend="metal"` | Apple 芯片；解析图元、两层 mesh BVH、动态 refit、完整输出 |
 | NVIDIA OptiX | `backend="optix"` | CUDA；硬件 mesh 遍历、解析图元、逐环境 TLAS refit、完整输出 |
 | NVIDIA Warp | `backend="warp"` / 默认 | CUDA 和 CPU 参考路径 |
-| HIP | `backend="hip"` | Linux ROCm PyTorch，HIPRTC 编译、双层无栈 BVH、并行 refit |
-
-AMD Linux 用户需先安装支持目标显卡的 ROCm 版 PyTorch，再安装 `uniray[hip]`。
-显式传入 `backend="hip", device="cuda:0"`，通过 `uniray smoke-test --backend hip`
-验证。详见 [HIP 使用说明与 Radeon 890M 实测](docs/hip.md)。
+| AMD HIP | `backend="hip"` | Linux ROCm PyTorch，HIPRTC 编译、双层无栈 BVH、并行 refit |
 
 Metal 使用原生 compute kernel 和 Torch MPS 零拷贝存储，在调用方当前队列执行。
 支持主机静态建树、设备并行 BVH refit、持久输出、packet stride 位姿、静态过滤和
@@ -83,7 +79,12 @@ stack.close()
 uv pip install uniray                 # Warp 后端
 uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS
 uv pip install 'uniray[optix]'        # NVIDIA OptiX + Torch CUDA
+uv pip install 'uniray[hip]'          # AMD HIP + Torch ROCm
 ```
+
+Linux 上使用 AMD GPU 时，请先安装支持目标显卡的 ROCm 版 PyTorch，再安装
+`uniray[hip]`。显式传入 `backend="hip", device="cuda:0"`，运行
+`uniray smoke-test --backend hip` 验证安装。
 
 OptiX 通过 `backend="optix"`、`device="cuda:0"` 显式启用，目前支持 Linux。
 `manylinux_2_28_x86_64` wheel 自带 CPython 3.11–3.13 共用的预编译核心和 PTX，

@@ -34,11 +34,7 @@ lifecycle: `materialize` → `bind_pose_layout` / `update_pose_tensor` →
 | Native Metal | `device="mps"` or `backend="metal"` | Apple silicon; analytic geoms, two-level mesh BVH, dynamic refit, rich outputs |
 | NVIDIA OptiX | `backend="optix"` | CUDA; hardware mesh traversal, analytic geoms, per-environment TLAS refit, rich outputs |
 | NVIDIA Warp | `backend="warp"` / default | CUDA and CPU reference path |
-| HIP | `backend="hip"` | Linux ROCm PyTorch, HIPRTC, stackless two-level BVH and parallel refit |
-
-On AMD Linux, install a ROCm build of PyTorch first, then install
-`uniray[hip]`. Select `backend="hip", device="cuda:0"` explicitly. Verify with
-`uniray smoke-test --backend hip`. See the [HIP guide and Radeon 890M measurements](docs/hip.md).
+| AMD HIP | `backend="hip"` | Linux ROCm PyTorch, HIPRTC, stackless two-level BVH and parallel refit |
 
 Metal uses native compute kernels and zero-copy Torch MPS storage on the
 caller's current stream. Host-built static topology, device-side parallel BVH
@@ -92,7 +88,12 @@ Requires Python `>=3.11,<3.14`.
 uv pip install uniray                 # Warp backend
 uv pip install 'uniray[metal]'        # Apple Metal + Torch MPS
 uv pip install 'uniray[optix]'        # NVIDIA OptiX + Torch CUDA
+uv pip install 'uniray[hip]'          # AMD HIP + Torch ROCm
 ```
+
+On Linux, install a ROCm build of PyTorch for your AMD GPU before installing
+`uniray[hip]`. Select `backend="hip", device="cuda:0"` and verify the installation
+with `uniray smoke-test --backend hip`.
 
 OptiX is opt-in (`backend="optix"`, `device="cuda:0"`) and currently supports
 Linux. The `manylinux_2_28_x86_64` wheel includes a prebuilt core and PTX shared

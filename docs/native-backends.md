@@ -177,13 +177,19 @@ fall back. Its `warp-optix` 0.3/OptiX 9.1 path requires Python 3.12 and an R590
 or newer driver. `--mjwarp-backend warp` provides the equivalent Warp-BVH
 control, while `--skip-mjwarp` measures uniray alone.
 
-## HIP on ROCm
+## AMD HIP backend
 
-The [HIP backend](hip.md) uses the same flat BVH topology and geometry header as
-Metal. Precomputed subtree exits allow both levels to be traversed without a
-per-thread stack. PyTorch owns device storage. HIPRTC builds code for the
-selected GPU and HIP launches use the caller's current PyTorch stream.
-OptiX and HIP share the tensor lifecycle in `backends/_gpu.py`.
+On Linux, install ROCm PyTorch and `uniray[hip]`, then select
+`backend="hip", device="cuda:0"`. ROCm uses PyTorch's `cuda` device names.
+Warp remains the default on Linux.
+
+HIPRTC compiles the kernels for the selected GPU on first use. The backend
+uses PyTorch storage and the caller's current stream. It packs mesh BVHs into
+32-byte nodes for stackless traversal and refits scene bounds on the device.
+
+Run `uniray smoke-test --backend hip` to check the installation. From a source
+checkout, run `python -m benchmarks.bench_hip` to time queries with and without
+pose updates.
 
 ## UniSim capability compatibility
 
