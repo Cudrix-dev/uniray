@@ -36,6 +36,16 @@ def _escape_links(links):
     return skip
 
 
+def _mesh_nodes(mesh):
+    """Pack lower/primitive and upper/escape into two 16-byte loads."""
+    nodes = np.empty((len(mesh.links), 8), dtype=np.float32)
+    nodes[:, :3] = mesh.lower
+    nodes[:, 4:7] = mesh.upper
+    nodes.view(np.int32)[:, 3] = mesh.links[:, 3]
+    nodes.view(np.int32)[:, 7] = _escape_links(mesh.links)
+    return nodes
+
+
 class HipContext:
     def __init__(self, envs, rays, index):
         self.module = Module(index)
@@ -64,12 +74,11 @@ class HipContext:
         self.mesh = tuple(
             map(
                 self._upload,
-                (mesh.roots, mesh.points, mesh.triangles, mesh.lower, mesh.upper, mesh.links),
+                (mesh.roots, mesh.points, mesh.triangles, _mesh_nodes(mesh)),
             )
         )
         self.links = self._upload(top.links)
         self.top_skip = self._upload(_escape_links(top.links))
-        self.mesh_skip = self._upload(_escape_links(mesh.links))
         self.leaves = self._upload(top.leaf_nodes)
         self.lower = self._empty(self.envs, self.nodes, 3)
         self.upper = self._empty(self.envs, self.nodes, 3)
@@ -226,7 +235,6 @@ class HipContext:
             self.upper,
             *self.mesh,
             self.top_skip,
-            self.mesh_skip,
             distance,
             hit,
             geoms,

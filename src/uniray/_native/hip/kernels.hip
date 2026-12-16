@@ -237,11 +237,18 @@ static __device__ inline bool mesh_bounds(Vec3 o, Vec3 d, Vec3 inv, Vec3 lo,
   return enter <= leave;
 }
 
+struct alignas(16) MeshNode {
+  Vec3 lower;
+  int primitive;
+  Vec3 upper;
+  int escape;
+};
+static_assert(sizeof(MeshNode) == 32, "MeshNode layout mismatch");
+
 static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
                                       float min_distance, float max_distance,
                                       const Vec3* points, const int* triangles,
-                                      const Vec3* lowers, const Vec3* uppers,
-                                      const NodeLinks* links, const int* skip) {
+                                      const MeshNode* nodes) {
   int node = int(root);
   bool parallel = fabsf(direction.x) < 1.e-20f ||
                   fabsf(direction.y) < 1.e-20f || fabsf(direction.z) < 1.e-20f;
@@ -250,9 +257,9 @@ static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
                : vec3(1.f / direction.x, 1.f / direction.y, 1.f / direction.z);
   Hit best = {max_distance, vec3(0.0f)};
   while (node >= 0) {
-    if (mesh_bounds(origin, direction, inverse, lowers[node], uppers[node],
+    MeshNode current = nodes[node];
+    if (mesh_bounds(origin, direction, inverse, current.lower, current.upper,
                     best.distance, parallel)) {
-      NodeLinks current = links[node];
       if (current.primitive >= 0) {
         int triangle = current.primitive * 3;
         Hit candidate = triangle_hit(
@@ -262,11 +269,11 @@ static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
             candidate.distance < best.distance)
           best = candidate;
       } else {
-        node = current.left;
+        ++node;  // Preorder layout places the left child immediately after its parent.
         continue;
       }
     }
-    node = skip[node];
+    node = current.escape;
   }
   // A miss must not inherit the caller's closest distance. Otherwise the
   // top-level tie-breaker can replace the real hit geom with this non-hit geom.
@@ -302,8 +309,7 @@ extern "C" __global__ void trace_rays(
     const Mat3* geom_mat, const int* geom_allowed, const int* geom_body_ids,
     const NodeLinks* top_links, const Vec3* top_lowers, const Vec3* top_uppers,
     const int* mesh_roots, const Vec3* mesh_points, const int* mesh_triangles,
-    const Vec3* mesh_lowers, const Vec3* mesh_uppers,
-    const NodeLinks* mesh_links, const int* skip, const int* mesh_skip,
+    const MeshNode* mesh_nodes, const int* skip,
     float* distances, uchar* hits, int* hit_geoms, Vec3* hit_points,
     Vec3* normals, int* body_ids, uint count) {
   uint output = blockIdx.x * blockDim.x + threadIdx.x;
@@ -351,7 +357,7 @@ extern "C" __global__ void trace_rays(
                   mesh_hit(uint(mesh_roots[mesh_id]), local_origin,
                            local_direction, params.min_distance,
                            params.max_distance, mesh_points, mesh_triangles,
-                           mesh_lowers, mesh_uppers, mesh_links, mesh_skip);
+                           mesh_nodes);
               candidate = hit.distance;
               normal = transform(rotation, hit.normal);
               if (dot(normal, direction) > 0.0f) normal = -normal;
