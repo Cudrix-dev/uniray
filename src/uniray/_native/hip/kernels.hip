@@ -26,7 +26,6 @@ struct TraceParams {
   uint write_hit_point;
   uint write_normal;
   uint write_body_id;
-  uint linear;
 };
 
 static __device__ inline Vec3 load_vec3(const float* values, Stride offset) {
@@ -326,14 +325,13 @@ extern "C" __global__ void trace_rays(
   float best = params.max_distance;
   int best_geom = -1;
   Vec3 best_normal = vec3(0.0f);
-  bool linear = params.linear;
   int node = params.num_nodes ? 0 : -1;
   while (node >= 0) {
     uint bounds_index = uint(env_id) * params.num_nodes + uint(node);
     float enter = 0.0f;
-    if (linear || ray_aabb(origin, direction, top_lowers[bounds_index],
-                           top_uppers[bounds_index], best, &enter)) {
-      NodeLinks current = linear ? NodeLinks{-1, -1, -1, node} : top_links[node];
+    if (ray_aabb(origin, direction, top_lowers[bounds_index],
+                 top_uppers[bounds_index], best, &enter)) {
+      NodeLinks current = top_links[node];
       if (current.primitive >= 0) {
         uint geom_id = uint(current.primitive);
         uint flat_index = uint(env_id) * params.num_geoms + geom_id;
@@ -380,8 +378,52 @@ extern "C" __global__ void trace_rays(
         continue;
       }
     }
-    node = linear ? (uint(node + 1) < params.num_geoms ? node + 1 : -1)
-                  : skip[node];
+    node = skip[node];
+  }
+  bool hit = best_geom >= 0;
+  int body_id = hit ? geom_body_ids[best_geom] : -1;
+  write_result(output, origin, direction, hit ? best : params.max_distance, hit,
+               best_geom, best_normal, body_id, params, distances, hits,
+               hit_geoms, hit_points, normals, body_ids);
+}
+
+// Same launch ABI as trace_rays. Scan in ID order to preserve ties.
+extern "C" __global__ void trace_linear(
+    TraceParams params, const Vec3* origins, const Vec3* directions,
+    const int* env_map, const int* types, const Vec3* sizes,
+    const int* mesh_ids, const uchar* enabled, const Vec3* geom_pos,
+    const Mat3* geom_mat, const int* geom_allowed, const int* geom_body_ids,
+    const NodeLinks* top_links, const Vec3* top_lowers, const Vec3* top_uppers,
+    const int* mesh_roots, const Vec3* mesh_triangles,
+    const MeshNode* mesh_nodes, const int* skip,
+    float* distances, uchar* hits, int* hit_geoms, Vec3* hit_points,
+    Vec3* normals, int* body_ids, uint count) {
+  uint output = blockIdx.x * blockDim.x + threadIdx.x;
+  if (output >= count) return;
+  uint row = output / params.num_rays;
+  uint ray = output % params.num_rays;
+  int env_id = env_map[row];
+  Vec3 origin =
+      ray_value(origins, row, ray, params.num_rays, params.shared_rays != 0);
+  Vec3 direction =
+      ray_value(directions, row, ray, params.num_rays, params.shared_rays != 0);
+  float best = params.max_distance;
+  int best_geom = -1;
+  Vec3 best_normal = vec3(0.0f);
+  for (uint geom = 0; geom < params.num_geoms; ++geom) {
+    uint index = uint(env_id) * params.num_geoms + geom;
+    if (!geom_allowed[geom] || !enabled[index]) continue;
+    float t = primitive_distance(types[geom], origin, direction, geom_pos[index],
+                                 sizes[index], geom_mat[index]);
+    if (t >= params.min_distance && t < best) {
+      best = t;
+      best_geom = int(geom);
+    }
+  }
+  if (params.write_normal && best_geom >= 0) {
+    uint index = uint(env_id) * params.num_geoms + uint(best_geom);
+    best_normal = primitive_normal(types[best_geom], origin, direction,
+                                   geom_pos[index], sizes[index], geom_mat[index], best);
   }
   bool hit = best_geom >= 0;
   int body_id = hit ? geom_body_ids[best_geom] : -1;

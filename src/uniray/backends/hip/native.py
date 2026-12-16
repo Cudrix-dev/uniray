@@ -22,7 +22,6 @@ class _TraceParams(ct.Structure):
         ("points", ct.c_uint),
         ("normals", ct.c_uint),
         ("bodies", ct.c_uint),
-        ("linear", ct.c_uint),
     ]
 
 
@@ -231,10 +230,9 @@ class HipContext:
             write_points,
             write_normals,
             write_bodies,
-            self.linear,
         )
         self.module.launch(
-            "trace_rays",
+            "trace_linear" if self.linear else "trace_rays",
             rows * self.rays,
             params,
             origins,
