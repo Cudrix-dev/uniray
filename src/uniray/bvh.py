@@ -64,8 +64,41 @@ def empty_bvh() -> BvhData:
     )
 
 
-def build_bvh(lower: np.ndarray, upper: np.ndarray) -> BvhData:
-    """Build a stable longest-axis median BVH over primitive AABBs.
+def _sah_partition(
+    ids: np.ndarray, centers: np.ndarray, lower: np.ndarray, upper: np.ndarray
+) -> tuple[np.ndarray, int] | None:
+    """Minimize the area-weighted triangle count over 15 cuts on each axis."""
+    def area(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+        x, y, z = (hi - lo).T
+        return x * y + x * z + z * y
+
+    best = np.inf
+    selected = None
+    for values in centers[ids].T:
+        span = values.max() - values.min()
+        if span <= 0:
+            continue
+        bins = np.minimum(((values - values.min()) * (16 / span)).astype(np.int32), 15)
+        lo = np.full((16, 3), np.inf)
+        hi = np.full((16, 3), -np.inf)
+        np.minimum.at(lo, bins, lower[ids])
+        np.maximum.at(hi, bins, upper[ids])
+        # Both extreme bins contain a centroid. Every candidate has two children.
+        counts = np.bincount(bins, minlength=16).cumsum()[:-1]
+        left = area(np.minimum.accumulate(lo), np.maximum.accumulate(hi))[:-1]
+        right = area(np.minimum.accumulate(lo[::-1]), np.maximum.accumulate(hi[::-1]))[-2::-1]
+        costs = counts * left + (len(ids) - counts) * right
+        cut = int(costs.argmin())
+        if costs[cut] < best:
+            best = costs[cut]
+            selected = bins <= cut
+    if selected is None:
+        return None
+    return np.concatenate((ids[selected], ids[~selected])), int(selected.sum())
+
+
+def build_bvh(lower: np.ndarray, upper: np.ndarray, *, sah: bool = False) -> BvhData:
+    """Build a deterministic BVH with optional binned surface-area splits.
 
     Stable primitive-ID tie breaking keeps topology deterministic across
     backends and Python versions. The resulting depth is bounded because the
@@ -105,15 +138,17 @@ def build_bvh(lower: np.ndarray, upper: np.ndarray) -> BvhData:
             links[node, 3] = primitive
             leaf_nodes[primitive] = node
             return node
-        centroid_range = centers[primitives].max(axis=0) - centers[primitives].min(axis=0)
-        axis = int(np.argmax(centroid_range))
-        # mergesort is stable; the secondary primitive sort defines ties even
-        # when the incoming primitive order is not sorted.
-        ordered = primitives[np.argsort(primitives, kind="stable")]
-        ordered = ordered[
-            np.argsort(centers[ordered, axis], kind="stable")
-        ]
-        middle = ordered.size // 2
+        # Reserve enough depth for balanced splits even on pathological input.
+        split = None
+        if sah and primitives.size >= 8 and depth < 28:
+            split = _sah_partition(primitives, centers, lower, upper)
+        if split is None:
+            axis = int(np.argmax(np.ptp(centers[primitives], axis=0)))
+            ordered = np.sort(primitives)
+            ordered = ordered[np.argsort(centers[ordered, axis], kind="stable")]
+            middle = ordered.size // 2
+        else:
+            ordered, middle = split
         left = build(ordered[:middle], depth + 1)
         right = build(ordered[middle:], depth + 1)
         links[node, 0] = left
@@ -214,7 +249,7 @@ def initial_scene_bounds(collision: RayCollisionDescription) -> tuple[np.ndarray
     return lower, upper
 
 
-def build_mesh_data(meshes: Sequence[MeshDescription]) -> MeshDeviceData:
+def build_mesh_data(meshes: Sequence[MeshDescription], *, sah: bool = False) -> MeshDeviceData:
     """Build and concatenate immutable bottom-level triangle BVHs."""
     roots: list[int] = []
     point_parts: list[np.ndarray] = []
@@ -241,7 +276,7 @@ def build_mesh_data(meshes: Sequence[MeshDescription]) -> MeshDeviceData:
         triangle_points = points[triangles]
         bounds_lower = triangle_points.min(axis=1) - 1.0e-6
         bounds_upper = triangle_points.max(axis=1) + 1.0e-6
-        bvh = build_bvh(bounds_lower, bounds_upper)
+        bvh = build_bvh(bounds_lower, bounds_upper, sah=sah)
         links = bvh.links.copy()
         child_mask = links[:, :2] >= 0
         links[:, :2][child_mask] += node_offset

@@ -210,7 +210,7 @@ class NativeGpuRayCaster(RayCaster):
         geom_mesh_ids = np.broadcast_to(
             collision.geom_mesh_ids.astype(np.int32), (num_envs, num_geoms)
         ).copy()
-        mesh_data = build_mesh_data(collision.meshes)
+        mesh_data = build_mesh_data(collision.meshes, sah=self.backend_name == "hip")
         self._upload_scene(
             scene, collision, mesh_data, geom_sizes, geom_mesh_ids, local_pos, local_quat
         )
