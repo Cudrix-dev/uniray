@@ -247,7 +247,7 @@ static_assert(sizeof(MeshNode) == 32, "MeshNode layout mismatch");
 
 static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
                                       float min_distance, float max_distance,
-                                      const Vec3* points, const int* triangles,
+                                      const Vec3* triangles,
                                       const MeshNode* nodes) {
   int node = int(root);
   bool parallel = fabsf(direction.x) < 1.e-20f ||
@@ -263,8 +263,8 @@ static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
       if (current.primitive >= 0) {
         int triangle = current.primitive * 3;
         Hit candidate = triangle_hit(
-            origin, direction, points[triangles[triangle + 0]],
-            points[triangles[triangle + 1]], points[triangles[triangle + 2]]);
+            origin, direction, triangles[triangle], triangles[triangle + 1],
+            triangles[triangle + 2]);
         if (candidate.distance >= min_distance &&
             candidate.distance < best.distance)
           best = candidate;
@@ -308,7 +308,7 @@ extern "C" __global__ void trace_rays(
     const int* mesh_ids, const uchar* enabled, const Vec3* geom_pos,
     const Mat3* geom_mat, const int* geom_allowed, const int* geom_body_ids,
     const NodeLinks* top_links, const Vec3* top_lowers, const Vec3* top_uppers,
-    const int* mesh_roots, const Vec3* mesh_points, const int* mesh_triangles,
+    const int* mesh_roots, const Vec3* mesh_triangles,
     const MeshNode* mesh_nodes, const int* skip,
     float* distances, uchar* hits, int* hit_geoms, Vec3* hit_points,
     Vec3* normals, int* body_ids, uint count) {
@@ -356,7 +356,7 @@ extern "C" __global__ void trace_rays(
               Hit hit =
                   mesh_hit(uint(mesh_roots[mesh_id]), local_origin,
                            local_direction, params.min_distance,
-                           params.max_distance, mesh_points, mesh_triangles,
+                           params.max_distance, mesh_triangles,
                            mesh_nodes);
               candidate = hit.distance;
               normal = transform(rotation, hit.normal);

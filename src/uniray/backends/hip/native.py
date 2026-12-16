@@ -41,9 +41,17 @@ def _mesh_nodes(mesh):
     nodes = np.empty((len(mesh.links), 8), dtype=np.float32)
     nodes[:, :3] = mesh.lower
     nodes[:, 4:7] = mesh.upper
-    nodes.view(np.int32)[:, 3] = mesh.links[:, 3]
+    leaves = mesh.links[:, 3] >= 0
+    nodes.view(np.int32)[:, 3] = -1
+    nodes.view(np.int32)[leaves, 3] = np.arange(leaves.sum(), dtype=np.int32)
     nodes.view(np.int32)[:, 7] = _escape_links(mesh.links)
     return nodes
+
+
+def _mesh_triangles(mesh):
+    ids = mesh.links[:, 3]
+    triangles = mesh.points[mesh.triangles[ids[ids >= 0]]]
+    return triangles
 
 
 class HipContext:
@@ -74,7 +82,7 @@ class HipContext:
         self.mesh = tuple(
             map(
                 self._upload,
-                (mesh.roots, mesh.points, mesh.triangles, _mesh_nodes(mesh)),
+                (mesh.roots, _mesh_triangles(mesh), _mesh_nodes(mesh)),
             )
         )
         self.links = self._upload(top.links)
