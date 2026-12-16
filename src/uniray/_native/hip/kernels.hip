@@ -223,17 +223,35 @@ extern "C" __global__ void refit_bvh(
   }
 }
 
+// Mesh bounds are nonempty. Hoist reciprocals out of the traversal loop.
+// Keep the shared parallel-slab semantics for axis-aligned sensor rays.
+static __device__ inline bool mesh_bounds(Vec3 o, Vec3 d, Vec3 inv, Vec3 lo,
+                                          Vec3 hi, float limit, bool parallel) {
+  if (parallel) return ray_aabb(o, d, lo, hi, limit);
+  Vec3 a = (lo - o) * inv;
+  Vec3 b = (hi - o) * inv;
+  float enter = fmaxf(fmaxf(fminf(a.x, b.x), fminf(a.y, b.y)),
+                      fmaxf(0.f, fminf(a.z, b.z)));
+  float leave = fminf(fminf(fmaxf(a.x, b.x), fmaxf(a.y, b.y)),
+                      fminf(limit, fmaxf(a.z, b.z)));
+  return enter <= leave;
+}
+
 static __device__ inline Hit mesh_hit(uint root, Vec3 origin, Vec3 direction,
                                       float min_distance, float max_distance,
                                       const Vec3* points, const int* triangles,
                                       const Vec3* lowers, const Vec3* uppers,
                                       const NodeLinks* links, const int* skip) {
   int node = int(root);
+  bool parallel = fabsf(direction.x) < 1.e-20f ||
+                  fabsf(direction.y) < 1.e-20f || fabsf(direction.z) < 1.e-20f;
+  Vec3 inverse =
+      parallel ? vec3(0.f)
+               : vec3(1.f / direction.x, 1.f / direction.y, 1.f / direction.z);
   Hit best = {max_distance, vec3(0.0f)};
   while (node >= 0) {
-    float enter = 0.0f;
-    if (ray_aabb(origin, direction, lowers[node], uppers[node], best.distance,
-                 &enter)) {
+    if (mesh_bounds(origin, direction, inverse, lowers[node], uppers[node],
+                    best.distance, parallel)) {
       NodeLinks current = links[node];
       if (current.primitive >= 0) {
         int triangle = current.primitive * 3;
